@@ -1,0 +1,267 @@
+{
+  "body_spec": {
+    "bust_cm": 88.0,
+    "waist_cm": 68.0,
+    "hip_cm": 94.0,
+    "shoulder_cm": 38.0,
+    "height_cm": 168.0
+  },
+  "silhouette": {
+    "img_w": 784,
+    "img_h": 1329,
+    "x0": 0,
+    "y0": 0,
+    "x1": 783,
+    "y1": 1328,
+    "bbox_w": 783,
+    "bbox_h": 1328,
+    "width_ratio": 0.9987244897959183,
+    "height_ratio": 0.999247554552295
+  },
+  "style_observation": {
+    "neck_to_chest": 1.0,
+    "waist_to_chest": 1.0,
+    "hip_to_chest": 1.0,
+    "hem_to_chest": 1.0,
+    "shoulder_to_chest": 1.0,
+    "raw_profile": {
+      "shoulder": 0.49936224489795916,
+      "chest": 0.49936224489795916,
+      "waist": 0.49936224489795916,
+      "hip": 0.49936224489795916,
+      "hem": 0.49936224489795916,
+      "neck": 0.49936224489795916
+    },
+    "anchor_points": {
+      "meta": {
+        "top_y": 0.0,
+        "bottom_y": 0.999247554552295,
+        "body_height": 0.999247554552295
+      },
+      "shoulder": {
+        "y": 0.13920240782543267,
+        "left": 0.0,
+        "right": 0.9987244897959183,
+        "width": 0.9987244897959183
+      },
+      "chest": {
+        "y": 0.27915726109857036,
+        "left": 0.0,
+        "right": 0.9987244897959183,
+        "width": 0.9987244897959183
+      },
+      "waist": {
+        "y": 0.5191873589164786,
+        "left": 0.0,
+        "right": 0.9987244897959183,
+        "width": 0.9987244897959183
+      },
+      "hip": {
+        "y": 0.7193378480060195,
+        "left": 0.0,
+        "right": 0.9987244897959183,
+        "width": 0.9987244897959183
+      },
+      "hem": {
+        "y": 0.9586155003762227,
+        "left": 0.0,
+        "right": 0.9987244897959183,
+        "width": 0.9987244897959183
+      },
+      "neck": {
+        "y": 0.0,
+        "width": 0.9987244897959183
+      }
+    }
+  },
+  "fit_report": {
+    "detail": {
+      "neck_to_chest": {
+        "target": 1.0,
+        "before": 0.2142,
+        "after": 0.3054,
+        "before_abs_err": 0.7858,
+        "after_abs_err": 0.6946
+      },
+      "waist_to_chest": {
+        "target": 1.0,
+        "before": 0.7957,
+        "after": 0.9081,
+        "before_abs_err": 0.2043,
+        "after_abs_err": 0.0919
+      },
+      "hip_to_chest": {
+        "target": 1.0,
+        "before": 1.0331,
+        "after": 1.0149,
+        "before_abs_err": 0.0331,
+        "after_abs_err": 0.0149
+      },
+      "hem_to_chest": {
+        "target": 1.0,
+        "before": 1.0331,
+        "after": 1.0149,
+        "before_abs_err": 0.0331,
+        "after_abs_err": 0.0149
+      },
+      "shoulder_to_chest": {
+        "target": 1.0,
+        "before": 0.6489,
+        "after": 0.7759,
+        "before_abs_err": 0.3511,
+        "after_abs_err": 0.2241
+      }
+    },
+    "before_mae": 0.2815,
+    "after_mae": 0.2081,
+    "improvement": 0.0734,
+    "structure_detail": {
+      "neck_depth_front_ratio": {
+        "target": 0.0,
+        "before": 0.1131,
+        "after": 0.0784,
+        "before_abs_err": 0.1131,
+        "after_abs_err": 0.0784
+      },
+      "armhole_depth_ratio": {
+        "target": 0.2794,
+        "before": 0.1681,
+        "after": 0.2293,
+        "before_abs_err": 0.1112,
+        "after_abs_err": 0.0501
+      }
+    },
+    "structure_before_mae": 0.1122,
+    "structure_after_mae": 0.0642,
+    "structure_improvement": 0.048
+  },
+  "fit_strength": 0.55,
+  "base_rule_params": {
+    "garment_length_cm": 92.37,
+    "chest_width_cm": 62.57,
+    "waist_width_cm": 49.79,
+    "hip_width_cm": 64.64,
+    "shoulder_width_cm": 40.6,
+    "neck_width_cm": 13.4,
+    "neck_depth_front_cm": 10.45,
+    "neck_depth_back_cm": 4.29,
+    "armhole_depth_cm": 15.53,
+    "sleeve_length_cm": 27.71,
+    "sleeve_opening_cm": 16.56,
+    "ease_cm": 18.57
+  },
+  "base_fitted_params": {
+    "garment_length_cm": 92.37,
+    "chest_width_cm": 62.57,
+    "waist_width_cm": 56.82,
+    "hip_width_cm": 63.5,
+    "shoulder_width_cm": 48.55,
+    "neck_width_cm": 19.11,
+    "neck_depth_front_cm": 7.24,
+    "neck_depth_back_cm": 3.04,
+    "armhole_depth_cm": 21.18,
+    "sleeve_length_cm": 27.71,
+    "sleeve_opening_cm": 16.56,
+    "ease_cm": 18.57
+  },
+  "base_size": "M",
+  "sizes": [
+    "S",
+    "M",
+    "L",
+    "XL"
+  ],
+  "grade_rule_per_step": {
+    "chest_width_cm": 2.0,
+    "waist_width_cm": 1.8,
+    "hip_width_cm": 2.0,
+    "shoulder_width_cm": 0.4,
+    "garment_length_cm": 0.8,
+    "sleeve_length_cm": 0.6,
+    "sleeve_opening_cm": 0.3,
+    "armhole_depth_cm": 0.35,
+    "neck_width_cm": 0.2,
+    "neck_depth_front_cm": 0.15,
+    "neck_depth_back_cm": 0.1
+  },
+  "fabric_weight_gsm": 180.0,
+  "seam_allowance_cm": 1.0,
+  "size_params": {
+    "S": {
+      "garment_length_cm": 91.57,
+      "chest_width_cm": 60.57,
+      "waist_width_cm": 55.02,
+      "hip_width_cm": 61.5,
+      "shoulder_width_cm": 48.15,
+      "neck_width_cm": 18.91,
+      "neck_depth_front_cm": 7.09,
+      "neck_depth_back_cm": 2.94,
+      "armhole_depth_cm": 20.83,
+      "sleeve_length_cm": 27.11,
+      "sleeve_opening_cm": 16.26,
+      "ease_cm": 18.57
+    },
+    "M": {
+      "garment_length_cm": 92.37,
+      "chest_width_cm": 62.57,
+      "waist_width_cm": 56.82,
+      "hip_width_cm": 63.5,
+      "shoulder_width_cm": 48.55,
+      "neck_width_cm": 19.11,
+      "neck_depth_front_cm": 7.24,
+      "neck_depth_back_cm": 3.04,
+      "armhole_depth_cm": 21.18,
+      "sleeve_length_cm": 27.71,
+      "sleeve_opening_cm": 16.56,
+      "ease_cm": 18.57
+    },
+    "L": {
+      "garment_length_cm": 93.17,
+      "chest_width_cm": 64.57,
+      "waist_width_cm": 58.62,
+      "hip_width_cm": 65.5,
+      "shoulder_width_cm": 48.95,
+      "neck_width_cm": 19.31,
+      "neck_depth_front_cm": 7.39,
+      "neck_depth_back_cm": 3.14,
+      "armhole_depth_cm": 21.53,
+      "sleeve_length_cm": 28.31,
+      "sleeve_opening_cm": 16.86,
+      "ease_cm": 18.57
+    },
+    "XL": {
+      "garment_length_cm": 93.97,
+      "chest_width_cm": 66.57,
+      "waist_width_cm": 60.42,
+      "hip_width_cm": 67.5,
+      "shoulder_width_cm": 49.35,
+      "neck_width_cm": 19.51,
+      "neck_depth_front_cm": 7.54,
+      "neck_depth_back_cm": 3.24,
+      "armhole_depth_cm": 21.88,
+      "sleeve_length_cm": 28.91,
+      "sleeve_opening_cm": 17.16,
+      "ease_cm": 18.57
+    }
+  },
+  "files": {
+    "S": {
+      "svg": "/Users/cengxinghao/Documents/trae_projects/pattern_outputs/pattern_S.svg",
+      "dxf": "/Users/cengxinghao/Documents/trae_projects/pattern_outputs/pattern_S.dxf"
+    },
+    "M": {
+      "svg": "/Users/cengxinghao/Documents/trae_projects/pattern_outputs/pattern_M.svg",
+      "dxf": "/Users/cengxinghao/Documents/trae_projects/pattern_outputs/pattern_M.dxf"
+    },
+    "L": {
+      "svg": "/Users/cengxinghao/Documents/trae_projects/pattern_outputs/pattern_L.svg",
+      "dxf": "/Users/cengxinghao/Documents/trae_projects/pattern_outputs/pattern_L.dxf"
+    },
+    "XL": {
+      "svg": "/Users/cengxinghao/Documents/trae_projects/pattern_outputs/pattern_XL.svg",
+      "dxf": "/Users/cengxinghao/Documents/trae_projects/pattern_outputs/pattern_XL.dxf"
+    }
+  },
+  "size_diff_report": "/Users/cengxinghao/Documents/trae_projects/pattern_outputs/size_diff_report.json",
+  "reviewer_csv": "/Users/cengxinghao/Documents/trae_projects/pattern_outputs/reviewer_size_check.csv"
+}

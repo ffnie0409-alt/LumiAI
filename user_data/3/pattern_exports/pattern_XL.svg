@@ -1,0 +1,11 @@
+<?xml version='1.0' encoding='UTF-8'?>
+<svg xmlns='http://www.w3.org/2000/svg' width='1400' height='900' viewBox='0 0 1400 900'>
+<rect width='100%' height='100%' fill='white' />
+<text x='40' y='42' font-size='24' fill='#111'>Pattern MVP (mm)</text>
+<polyline points="120.00,120.00 359.55,120.00 462.85,269.90 425.70,670.83 468.55,860.77 468.55,1069.70 120.00,1069.70 120.00,256.70 212.35,120.00" fill="none" stroke="#111" stroke-width="1.2" />
+<text x='120' y='106' font-size='18' fill='#333'>front_body</text>
+<polyline points="480.00,120.00 719.55,120.00 822.85,269.90 785.70,670.83 828.55,860.77 828.55,1069.70 480.00,1069.70 480.00,176.20 572.35,120.00" fill="none" stroke="#111" stroke-width="1.2" />
+<text x='480' y='106' font-size='18' fill='#333'>back_body</text>
+<polyline points="860.00,232.94 938.86,140.00 1096.57,140.00 1175.42,232.94 1087.10,439.10 948.32,439.10 860.00,232.94" fill="none" stroke="#111" stroke-width="1.2" />
+<text x='860' y='126' font-size='18' fill='#333'>sleeve</text>
+</svg>

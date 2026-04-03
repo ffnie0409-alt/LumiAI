@@ -1,0 +1,5 @@
+requests
+Pillow
+zhipuai
+dashscope
+PyQt5
