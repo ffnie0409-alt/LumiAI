@@ -32,7 +32,7 @@ jobs:
           path: dist/Lumi\ AI.app
 
   build-macos-intel:
-    runs-on: macos-13  # Intel runner
+    runs-on: macos-12  # Intel runner
     steps:
       - uses: actions/checkout@v4
       
