@@ -1,0 +1,140 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Lumi AI - 下载中心</title>
+  <style>
+    :root {
+      --bg: #0f0a1f;
+      --card: rgba(255,255,255,0.06);
+      --line: rgba(255,255,255,0.12);
+      --text: #f8f7ff;
+      --muted: #c7c2e4;
+      --brand: #9d84ff;
+      --brand-2: #6f52dd;
+      --max: 980px;
+    }
+    * { box-sizing: border-box; }
+    body {
+      margin: 0;
+      font-family: -apple-system, BlinkMacSystemFont, "SF Pro Text", "PingFang SC", "Microsoft YaHei", sans-serif;
+      color: var(--text);
+      background:
+        radial-gradient(900px 500px at 20% -10%, rgba(157,132,255,0.28), transparent 55%),
+        radial-gradient(700px 350px at 100% 0%, rgba(111,82,221,0.2), transparent 50%),
+        var(--bg);
+    }
+    .wrap { max-width: var(--max); margin: 0 auto; padding: 0 20px; }
+    .top { padding: 28px 0 8px; display: flex; justify-content: space-between; align-items: center; }
+    .top a { color: #d8d2f7; text-decoration: none; }
+    h1 { margin: 18px 0 8px; font-size: 36px; }
+    .desc { color: var(--muted); margin: 0 0 24px; line-height: 1.7; }
+    .grid { display: grid; grid-template-columns: repeat(2, 1fr); gap: 14px; }
+    .card {
+      border: 1px solid var(--line);
+      border-radius: 16px;
+      background: var(--card);
+      padding: 18px;
+    }
+    .card h3 { margin: 0 0 10px; }
+    .meta { color: var(--muted); font-size: 14px; line-height: 1.7; margin-bottom: 12px; }
+    .btn {
+      display: inline-block;
+      text-decoration: none;
+      color: #fff;
+      background: linear-gradient(135deg, var(--brand), var(--brand-2));
+      border-radius: 10px;
+      padding: 10px 14px;
+      font-weight: 600;
+    }
+    .panel {
+      margin-top: 14px;
+      border: 1px solid var(--line);
+      border-radius: 16px;
+      background: var(--card);
+      padding: 18px;
+    }
+    ul { margin: 8px 0 0; padding-left: 18px; color: #ddd8f6; line-height: 1.8; }
+    .tips { color: var(--muted); font-size: 14px; margin-top: 10px; }
+    .contact-row {
+      margin-top: 14px;
+      display: flex;
+      gap: 14px;
+      align-items: center;
+      flex-wrap: wrap;
+    }
+    .qr-box {
+      border: 1px solid var(--line);
+      border-radius: 12px;
+      background: rgba(255,255,255,0.05);
+      padding: 10px;
+      text-align: center;
+    }
+    .qr-box img { width: 120px; height: 120px; border-radius: 8px; background: #fff; display:block; margin: 0 auto 8px; }
+    .qr-box div { color: #ddd8f6; font-size: 12px; }
+    @media (max-width: 860px) {
+      .grid { grid-template-columns: 1fr; }
+    }
+  </style>
+</head>
+<body>
+  <div class="wrap">
+    <div class="top">
+      <a href="./index.html">← 返回官网首页</a>
+      <div style="color:#b9b2de; font-size:14px;">Lumi AI Download Center</div>
+    </div>
+
+    <h1>Lumi AI 下载中心</h1>
+    <p class="desc">请选择你的系统下载最新客户端。若你是企业用户，可联系团队获取私有化部署包。</p>
+
+    <div class="grid">
+      <article class="card">
+        <h3>macOS 客户端</h3>
+        <div class="meta">
+          版本：v1.0.1<br/>
+          支持：macOS 12+
+        </div>
+        <a class="btn" href="https://luminous-ai.cn/downloads/v1.0.1/LumiAI-mac.dmg">下载 macOS 版（.dmg）</a>
+      </article>
+
+      <article class="card">
+        <h3>Windows 客户端</h3>
+        <div class="meta">
+          版本：v1.0.1<br/>
+          支持：Windows 10 / 11
+        </div>
+        <a class="btn" href="https://luminous-ai.cn/downloads/v1.0.1/LumiAI-win.exe">下载 Windows 版（.exe）</a>
+      </article>
+    </div>
+
+    <section class="panel">
+      <h3 style="margin:0 0 8px;">更新说明（v1.0.1）</h3>
+      <ul>
+        <li>品牌统一升级为 Lumi AI</li>
+        <li>新增“生成失败不扣费”计费策略</li>
+        <li>新增“再次生成二次扣费确认”弹窗机制</li>
+        <li>优化文生图与试穿结果稳定性</li>
+      </ul>
+    </section>
+
+    <section class="panel">
+      <h3 style="margin:0 0 8px;">安装提示</h3>
+      <ul>
+        <li>首次安装后请在“系统设置/安全性”中允许应用运行。</li>
+        <li>建议保持网络稳定，以获得更好的生成体验。</li>
+        <li>如需企业部署或离线方案，请通过微信二维码联系。</li>
+      </ul>
+      <div class="contact-row">
+        <div class="qr-box">
+          <img src="./wechat_qr.png" alt="Lumi AI 微信二维码" />
+          <div>微信扫码咨询（微信号：zxh_sc）</div>
+        </div>
+      </div>
+      <div class="tips">注：当前下载按钮为占位，替换为真实下载链接后即可对外使用。</div>
+    </section>
+
+    <div style="padding: 20px 0 34px; color:#a9a1ce; font-size:13px;">© 2026 Lumi AI. All rights reserved.</div>
+  </div>
+</body>
+</html>

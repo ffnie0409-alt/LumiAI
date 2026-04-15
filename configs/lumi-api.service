@@ -1,0 +1,18 @@
+[Unit]
+Description=Lumi FastAPI Service
+After=network.target
+
+[Service]
+Type=simple
+User=root
+WorkingDirectory=/opt/lumi/trae_projects
+Environment=PYTHONUNBUFFERED=1
+ExecStart=/opt/lumi/trae_projects/.venv_pack/bin/gunicorn -c /opt/lumi/trae_projects/configs/gunicorn.conf.py api_server:app
+Restart=always
+RestartSec=3
+
+# 资源限制（按需调）
+LimitNOFILE=65535
+
+[Install]
+WantedBy=multi-user.target

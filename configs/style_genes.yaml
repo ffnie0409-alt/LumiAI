@@ -1,0 +1,23 @@
+french_relaxed:
+  label: 法式松弛
+  palette: [低饱和, 奶油色, 暖灰]
+  allowed_elements: [小领口, 自然腰线, 轻垂坠]
+  forbidden_elements: [高对比撞色, 过度硬挺结构]
+
+minimal_luxury:
+  label: 极简高级
+  palette: [纯色, 中性灰, 黑白]
+  allowed_elements: [利落线条, 少装饰, 清晰廓形]
+  forbidden_elements: [繁复拼贴, 大面积花哨印花]
+
+neo_chinese:
+  label: 新中式
+  palette: [墨色, 米白, 木棕]
+  allowed_elements: [立领, 盘扣, 斜襟, 棉麻质感]
+  forbidden_elements: [夸张西式亮片, 高反光金属感]
+
+elegant_premium:
+  label: 贵气优雅
+  palette: [宝石色, 香槟色, 深酒红]
+  allowed_elements: [收腰, 缎面, 小裙摆, 柔光]
+  forbidden_elements: [运动街头符号, 破坏性做旧]

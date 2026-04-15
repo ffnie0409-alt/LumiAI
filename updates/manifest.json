@@ -1,0 +1,13 @@
+{
+  "version": "1.0.2",
+  "notes": "修复与优化若干问题。",
+  "force": false,
+  "platforms": {
+    "macos": {
+      "download_url": "https://luminous-ai.cn/downloads/LumiAI-1.0.2-mac.dmg"
+    },
+    "windows": {
+      "download_url": "https://luminous-ai.cn/downloads/v1.0.2/LumiAI-win.exe"
+    }
+  }
+}

@@ -15,14 +15,17 @@ import sys
 import random
 import os
 import re
+import json
 from PyQt5.QtWidgets import (QWidget, QVBoxLayout, QHBoxLayout, QLabel, 
                              QLineEdit, QPushButton, QStackedWidget, QFrame,
                              QMessageBox, QButtonGroup, QRadioButton, QScrollArea,
-                             QCheckBox)
+                             QCheckBox, QSizePolicy)
 from PyQt5.QtCore import Qt, pyqtSignal, QSize, QRectF, QTimer, QPropertyAnimation, QEasingCurve, QPointF
 from PyQt5.QtGui import (QFont, QColor, QPalette, QPainter, QBrush, QPen, 
-                         QPixmap, QPainterPath, QConicalGradient, QCursor)
+                         QPixmap, QPainterPath, QConicalGradient, QCursor, QIcon)
 from sms_service import sms_service
+from api_client import APIClient
+from .design_tokens import ui_tokens, is_windows
 
 
 class LoadingSpinner(QWidget):
@@ -70,27 +73,32 @@ class LoadingSpinner(QWidget):
 class CircularRadioButton(QRadioButton):
     def __init__(self, text, parent=None):
         super().__init__(text, parent)
-        self.setStyleSheet("""
-            CircularRadioButton {
-                font-family: .AppleSystemUIFont;
-                font-size: 17px;
+        if sys.platform.startswith('win'):
+            self.setFont(QFont('Microsoft YaHei', 16, QFont.Medium))
+            indicator = 24
+        else:
+            self.setFont(QFont('.AppleSystemUIFont', 17, QFont.Medium))
+            indicator = 24
+
+        self.setStyleSheet(f"""
+            QRadioButton {{
                 color: #1D1D1F;
                 spacing: 12px;
-            }
-            CircularRadioButton::indicator {
-                width: 24px;
-                height: 24px;
-                border-radius: 12px;
+            }}
+            QRadioButton::indicator {{
+                width: {indicator}px;
+                height: {indicator}px;
+                border-radius: {indicator // 2}px;
                 border: 2px solid #D1D1D6;
                 background-color: white;
-            }
-            CircularRadioButton::indicator:hover {
+            }}
+            QRadioButton::indicator:hover {{
                 border-color: #007AFF;
-            }
-            CircularRadioButton::indicator:checked {
+            }}
+            QRadioButton::indicator:checked {{
                 border-color: #007AFF;
                 background-color: #007AFF;
-            }
+            }}
         """)
 
 
@@ -101,27 +109,36 @@ class AppleInput(QLineEdit):
     def __init__(self, placeholder="", parent=None):
         super().__init__(parent)
         self.setPlaceholderText(placeholder)
-        self.setFont(QFont('Roboto', 16))
-        self.setFixedHeight(64)
-        self.setStyleSheet("""
-            AppleInput {
+        tk = ui_tokens()
+        input_size = max(9, int(tk['input_font']) - 5)
+        if tk['is_windows']:
+            self.setFont(QFont('Microsoft YaHei', input_size))
+        else:
+            self.setFont(QFont('.AppleSystemUIFont', input_size))
+        self.setFixedHeight(tk['input_h'])
+        self.setStyleSheet(f"""
+            AppleInput {{
                 background-color: #F6F1FA;
                 border: none;
                 border-radius: 14px;
                 padding: 0 16px;
                 color: #1C1B1F;
-            }
-            AppleInput:focus {
-                border: 2px solid #6750A4;
-                background-color: #FFFFFF;
-            }
-            AppleInput:hover {
-                background-color: #F0E8F7;
-            }
-            AppleInput:disabled {
+            }}
+            AppleInput:focus {{
+                border: none;
+                background-color: #F6F1FA;
+            }}
+            AppleInput:hover {{
+                background-color: #F6F1FA;
+            }}
+            AppleInput:disabled {{
                 background-color: #F3EDF7;
                 color: #79747E;
-            }
+            }}
+            AppleInput::placeholder {{
+                color: {'#5F6673' if tk['is_windows'] else '#8E8E93'};
+                font-size: {8 if tk['is_windows'] else max(tk['input_font'] - 3, 13)}px;
+            }}
         """)
 
     def focusInEvent(self, event):
@@ -137,8 +154,12 @@ class AppleInput(QLineEdit):
 class AppleButton(QPushButton):
     def __init__(self, text, color="#6750A4", parent=None):
         super().__init__(text, parent)
-        self.setFont(QFont('Roboto', 14, QFont.Medium))
-        self.setFixedHeight(58)
+        tk = ui_tokens()
+        if tk['is_windows']:
+            self.setFont(QFont('Microsoft YaHei', tk['button_font'], QFont.DemiBold))
+        else:
+            self.setFont(QFont('.AppleSystemUIFont', tk['button_font'], QFont.Medium))
+        self.setFixedHeight(tk['button_h_standard'])  # 修复：使用正确的键名
         self.base_color = color
         self.original_text = text
         self.spinner = LoadingSpinner(self)
@@ -151,6 +172,7 @@ class AppleButton(QPushButton):
                 border-radius: 999px;
                 border: none;
                 padding: 0 24px;
+                font-weight: 700;
             }}
             AppleButton:hover {{
                 background-color: {self.darken_color(color)};
@@ -190,8 +212,12 @@ class TabButton(QPushButton):
     def __init__(self, text, parent=None):
         super().__init__(text, parent)
         self.setCheckable(True)
-        self.setFont(QFont('Roboto', 12, QFont.Medium))
-        self.setFixedHeight(46)
+        tk = ui_tokens()
+        if tk['is_windows']:
+            self.setFont(QFont('Microsoft YaHei', tk['tab_font'], QFont.DemiBold))
+        else:
+            self.setFont(QFont('.AppleSystemUIFont', tk['tab_font'], QFont.Medium))
+        self.setFixedHeight(tk['tab_h'])
         self.setStyleSheet("""
             TabButton {
                 background-color: transparent;
@@ -224,7 +250,7 @@ class CaptchaWidget(QWidget):
         layout.setSpacing(12)
         
         self.captcha_label = QLabel()
-        self.captcha_label.setFixedSize(150, 60)
+        self.captcha_label.setFixedSize(190 if sys.platform.startswith('win') else 150, 74 if sys.platform.startswith('win') else 60)
         self.captcha_label.setStyleSheet("""
             QLabel {
                 background-color: #F6F1FA;
@@ -237,8 +263,12 @@ class CaptchaWidget(QWidget):
         layout.addWidget(self.captcha_label)
         
         refresh_btn = QPushButton('刷新')
-        refresh_btn.setFont(QFont('.AppleSystemUIFont', 15, QFont.Medium))
-        refresh_btn.setFixedSize(96, 60)
+        if sys.platform.startswith('win'):
+            refresh_btn.setFont(QFont('Microsoft YaHei', 18, QFont.DemiBold))
+            refresh_btn.setFixedSize(126, 74)
+        else:
+            refresh_btn.setFont(QFont('Microsoft YaHei' if is_windows() else '.AppleSystemUIFont', ui_tokens()['field_label_font'] if is_windows() else 15, QFont.DemiBold if is_windows() else QFont.Medium))
+            refresh_btn.setFixedSize(96, 60)
         refresh_btn.setStyleSheet("""
             QPushButton {
                 background-color: #EFE7F8;
@@ -268,7 +298,8 @@ class CaptchaWidget(QWidget):
         self.captcha_code = ''.join(random.choice(chars) for _ in range(4))
     
     def update_captcha_display(self):
-        self.captcha_label.setText(f'<span style="font-size: 26px; font-weight: bold; color: #1D1D1F; letter-spacing: 6px;">{self.captcha_code}</span>')
+        font_size = 32 if sys.platform.startswith('win') else 26
+        self.captcha_label.setText(f'<span style="font-size: {font_size}px; font-weight: bold; color: #1D1D1F; letter-spacing: 6px;">{self.captcha_code}</span>')
     
     def refresh_captcha(self):
         self.generate_captcha()
@@ -362,6 +393,11 @@ class CartoonStage(QWidget):
                 'eye_amp': 5.0,
             },
         ]
+        if sys.platform.startswith('win'):
+            # Windows 人物相对当前版本矮 30%
+            for ch in self.characters:
+                ch['w'] = int(ch['w'] * 1.4)
+                ch['h'] = int(ch['h'] * 1.4)
 
         self.scene_state = 'idle'  # idle/email/password/peek/success/error
         self.mouse_pos = QPointF(0, 0)
@@ -444,16 +480,19 @@ class CartoonStage(QWidget):
         character_top = self.height() - 56 - max_character_h
         header_center_y = max(74, character_top * 0.48)
 
-        title_rect = QRectF(24, header_center_y - 78, self.width() - 48, 92)
-        subtitle_rect = QRectF(24, header_center_y + 22, self.width() - 48, 50)
+        title_rect = QRectF(24, header_center_y - 84, self.width() - 48, 96)
+        subtitle_rect = QRectF(24, header_center_y + 24, self.width() - 48, 112)
 
         p.setPen(QColor('#2B233C'))
-        p.setFont(QFont('Roboto', 56, QFont.Bold))
+        title_size = 38 if sys.platform.startswith('win') else 56
+        subtitle_size = 14 if sys.platform.startswith('win') else 24
+        title_family = 'Microsoft YaHei' if sys.platform.startswith('win') else 'Roboto'
+        p.setFont(QFont(title_family, title_size, QFont.Bold))
         p.drawText(title_rect, Qt.AlignHCenter | Qt.AlignVCenter, 'Lumi AI')
 
         p.setPen(QColor('#4D445F'))
-        p.setFont(QFont('Roboto', 24))
-        p.drawText(subtitle_rect, Qt.AlignHCenter | Qt.AlignVCenter, '一款不用订阅的服装设计师辅助软件')
+        p.setFont(QFont(title_family, subtitle_size))
+        p.drawText(subtitle_rect, Qt.AlignHCenter | Qt.AlignTop | Qt.TextWordWrap, '一个帮助服装从业者提效降本的设计辅助工具')
 
         for idx, ch in enumerate(self.characters):
             self._draw_character(p, ch, idx)
@@ -549,8 +588,14 @@ class CartoonStage(QWidget):
             skirt_path.closeSubpath()
             p.drawRoundedRect(top_rect, 14, 14)
             p.drawPath(skirt_path)
-            p.drawLine(top_rect.left() + 9, top_rect.top() + 4, body_rect.left() + body_rect.width() * 0.32, body_rect.top() + 8)
-            p.drawLine(top_rect.right() - 9, top_rect.top() + 4, body_rect.right() - body_rect.width() * 0.32, body_rect.top() + 8)
+            p.drawLine(
+                QPointF(top_rect.left() + 9, top_rect.top() + 4),
+                QPointF(body_rect.left() + body_rect.width() * 0.32, body_rect.top() + 8)
+            )
+            p.drawLine(
+                QPointF(top_rect.right() - 9, top_rect.top() + 4),
+                QPointF(body_rect.right() - body_rect.width() * 0.32, body_rect.top() + 8)
+            )
         elif ch['shape'] == 'gown':
             path = QPainterPath()
             cx = body_rect.center().x()
@@ -587,35 +632,56 @@ class CartoonStage(QWidget):
         right_shoulder = QPointF(body_rect.right() - body_rect.width() * 0.22, shoulder_y)
 
         if ch['shape'] == 'bow':
-            p.drawLine(body_rect.left() + 22, body_rect.center().y() + 6, body_rect.left() + 6, body_rect.center().y() + 18 + sway)
-            p.drawLine(body_rect.right() - 22, body_rect.center().y() + 6, body_rect.right() - 6, body_rect.center().y() + 18 - sway)
+            p.drawLine(
+                QPointF(body_rect.left() + 22, body_rect.center().y() + 6),
+                QPointF(body_rect.left() + 6, body_rect.center().y() + 18 + sway)
+            )
+            p.drawLine(
+                QPointF(body_rect.right() - 22, body_rect.center().y() + 6),
+                QPointF(body_rect.right() - 6, body_rect.center().y() + 18 - sway)
+            )
         elif ch['shape'] == 'dress':
-            p.drawLine(left_shoulder.x(), left_shoulder.y(), left_shoulder.x() - 12, left_shoulder.y() + 18 + sway)
-            p.drawLine(right_shoulder.x(), right_shoulder.y(), right_shoulder.x() + 12, right_shoulder.y() + 18 - sway)
+            p.drawLine(QPointF(left_shoulder.x(), left_shoulder.y()), QPointF(left_shoulder.x() - 12, left_shoulder.y() + 18 + sway))
+            p.drawLine(QPointF(right_shoulder.x(), right_shoulder.y()), QPointF(right_shoulder.x() + 12, right_shoulder.y() + 18 - sway))
         elif ch['shape'] == 'overalls':
-            p.drawLine(body_rect.left() + 18, body_rect.top() + 68, body_rect.left() + 4, body_rect.top() + 98 + sway)
-            p.drawLine(body_rect.right() - 18, body_rect.top() + 68, body_rect.right() - 4, body_rect.top() + 98 - sway)
+            p.drawLine(
+                QPointF(body_rect.left() + 18, body_rect.top() + 68),
+                QPointF(body_rect.left() + 4, body_rect.top() + 98 + sway)
+            )
+            p.drawLine(
+                QPointF(body_rect.right() - 18, body_rect.top() + 68),
+                QPointF(body_rect.right() - 4, body_rect.top() + 98 - sway)
+            )
         elif ch['shape'] == 'beret':
-            p.drawLine(body_rect.left() + 28, body_rect.bottom() - 12, body_rect.left() + 16, body_rect.bottom() + 8 + sway)
-            p.drawLine(body_rect.right() - 28, body_rect.bottom() - 12, body_rect.right() - 16, body_rect.bottom() + 8 - sway)
+            p.drawLine(
+                QPointF(body_rect.left() + 28, body_rect.bottom() - 12),
+                QPointF(body_rect.left() + 16, body_rect.bottom() + 8 + sway)
+            )
+            p.drawLine(
+                QPointF(body_rect.right() - 28, body_rect.bottom() - 12),
+                QPointF(body_rect.right() - 16, body_rect.bottom() + 8 - sway)
+            )
 
     def _draw_clothing_details(self, p, ch, body_rect):
         p.setPen(QPen(QColor('#111111'), 2.2, Qt.SolidLine, Qt.RoundCap, Qt.RoundJoin))
 
         if ch['shape'] == 'bow':
             p.drawArc(int(body_rect.center().x() - 18), int(body_rect.center().y() - 14), 36, 28, 0, 180 * 16)
-            p.drawLine(body_rect.center().x(), body_rect.center().y() - 18, body_rect.center().x(), body_rect.center().y() + 18)
+            p.drawLine(
+                QPointF(body_rect.center().x(), body_rect.center().y() - 18),
+                QPointF(body_rect.center().x(), body_rect.center().y() + 18)
+            )
         elif ch['shape'] == 'dress':
             p.drawArc(int(body_rect.center().x() - 14), int(body_rect.top() + 16), 28, 16, 0, -180 * 16)
-            p.drawLine(body_rect.center().x(), body_rect.top() + 34, body_rect.center().x(), body_rect.top() + 82)
-            p.drawLine(body_rect.left() + 24, body_rect.top() + 70, body_rect.right() - 24, body_rect.top() + 70)
-            p.drawLine(body_rect.left() + 26, body_rect.bottom() - 22, body_rect.right() - 26, body_rect.bottom() - 22)
+            p.drawLine(QPointF(body_rect.center().x(), body_rect.top() + 34), QPointF(body_rect.center().x(), body_rect.top() + 82))
+            p.drawLine(QPointF(body_rect.left() + 24, body_rect.top() + 70), QPointF(body_rect.right() - 24, body_rect.top() + 70))
+            p.drawLine(QPointF(body_rect.left() + 26, body_rect.bottom() - 22), QPointF(body_rect.right() - 26, body_rect.bottom() - 22))
         elif ch['shape'] == 'overalls':
             p.drawEllipse(QPointF(body_rect.center().x() - 18, body_rect.top() + 62), 3.2, 3.2)
             p.drawEllipse(QPointF(body_rect.center().x() + 18, body_rect.top() + 62), 3.2, 3.2)
-            p.drawLine(body_rect.center().x(), body_rect.top() + 28, body_rect.center().x(), body_rect.bottom() - 18)
-            p.drawLine(body_rect.center().x() - 2, body_rect.top() + 94, body_rect.center().x() - 2, body_rect.bottom() - 8)
-            p.drawLine(body_rect.center().x() + 2, body_rect.top() + 94, body_rect.center().x() + 2, body_rect.bottom() - 8)
+            p.drawLine(QPointF(body_rect.center().x(), body_rect.top() + 28), QPointF(body_rect.center().x(), body_rect.bottom() - 18))
+            p.drawLine(QPointF(body_rect.center().x() - 2, body_rect.top() + 94), QPointF(body_rect.center().x() - 2, body_rect.bottom() - 8))
+            p.drawLine(QPointF(body_rect.center().x() + 2, body_rect.top() + 94), QPointF(body_rect.center().x() + 2, body_rect.bottom() - 8))
         elif ch['shape'] == 'beret':
             p.drawArc(int(body_rect.left() + 32), int(body_rect.center().y() + 6), 54, 18, 0, -180 * 16)
             p.drawEllipse(QPointF(body_rect.center().x() - 16, body_rect.top() + 30), 4.0, 4.0)
@@ -635,8 +701,8 @@ class CartoonStage(QWidget):
         right_x = body_rect.center().x() + body_rect.width() * 0.12
 
         p.setPen(QPen(QColor('#111111'), 3, Qt.SolidLine, Qt.RoundCap))
-        p.drawLine(left_x, leg_top_y, left_x + stride, leg_top_y + leg_h)
-        p.drawLine(right_x, leg_top_y, right_x - stride, leg_top_y + leg_h)
+        p.drawLine(QPointF(left_x, leg_top_y), QPointF(left_x + stride, leg_top_y + leg_h))
+        p.drawLine(QPointF(right_x, leg_top_y), QPointF(right_x - stride, leg_top_y + leg_h))
 
         p.setPen(Qt.NoPen)
         p.setBrush(QColor('#FFD9C7'))
@@ -656,13 +722,13 @@ class CartoonStage(QWidget):
         left_foot_x = left_x + stride
         right_foot_x = right_x - stride
         foot_y = leg_top_y + leg_h - 2
-        p.drawRoundedRect(left_foot_x - 7, foot_y, 11, 6, 3, 3)
-        p.drawRoundedRect(right_foot_x - 4, foot_y, 11, 6, 3, 3)
+        p.drawRoundedRect(QRectF(left_foot_x - 7, foot_y, 11, 6), 3, 3)
+        p.drawRoundedRect(QRectF(right_foot_x - 4, foot_y, 11, 6), 3, 3)
 
         if ch['shape'] in ('mini_dress', 'a_line', 'gown'):
             p.setPen(QPen(shoe_color, 1.8, Qt.SolidLine, Qt.RoundCap))
-            p.drawLine(left_foot_x - 1, foot_y - 6, left_foot_x - 1, foot_y)
-            p.drawLine(right_foot_x + 1, foot_y - 6, right_foot_x + 1, foot_y)
+            p.drawLine(QPointF(left_foot_x - 1, foot_y - 6), QPointF(left_foot_x - 1, foot_y))
+            p.drawLine(QPointF(right_foot_x + 1, foot_y - 6), QPointF(right_foot_x + 1, foot_y))
 
     def _draw_face(self, p, ch, body_rect, idx):
         import math
@@ -723,11 +789,11 @@ class CartoonStage(QWidget):
 
     def _draw_closed_eye(self, p, c):
         p.setPen(QPen(QColor('#111111'), 3, Qt.SolidLine, Qt.RoundCap))
-        p.drawLine(c.x() - 10, c.y(), c.x() + 10, c.y())
+        p.drawLine(QPointF(c.x() - 10, c.y()), QPointF(c.x() + 10, c.y()))
 
     def _draw_squint_eye(self, p, c):
         p.setPen(QPen(QColor('#111111'), 2.8, Qt.SolidLine, Qt.RoundCap))
-        p.drawLine(c.x() - 9, c.y() + 1, c.x() + 9, c.y() - 1)
+        p.drawLine(QPointF(c.x() - 9, c.y() + 1), QPointF(c.x() + 9, c.y() - 1))
 
     def _draw_mouth(self, p, ch, center, width):
         p.setPen(QPen(QColor('#111111'), 3, Qt.SolidLine, Qt.RoundCap, Qt.RoundJoin))
@@ -765,7 +831,10 @@ class CartoonStage(QWidget):
             path.quadTo(center.x() + width * 0.16, center.y() + width * 0.16, center.x() + width * 0.64, center.y() - 1)
             p.drawPath(path)
         else:
-            p.drawLine(center.x() - width * 0.52, center.y(), center.x() + width * 0.52, center.y())
+            p.drawLine(
+                QPointF(center.x() - width * 0.52, center.y()),
+                QPointF(center.x() + width * 0.52, center.y())
+            )
 
 
 class LoginWindow(QWidget):
@@ -777,17 +846,60 @@ class LoginWindow(QWidget):
     """
     login_success = pyqtSignal(dict)  # 登录成功信号，AppController 监听
 
+    def _wrap_scroll(self, content_widget):
+        scroll = QScrollArea()
+        scroll.setWidgetResizable(True)
+        scroll.setHorizontalScrollBarPolicy(Qt.ScrollBarAlwaysOff)
+        # mac 默认禁用竖向滚动条，避免登录页出现细滚动条影响观感
+        if sys.platform.startswith('win'):
+            scroll.setVerticalScrollBarPolicy(Qt.ScrollBarAsNeeded)
+        else:
+            scroll.setVerticalScrollBarPolicy(Qt.ScrollBarAlwaysOff)
+        scroll.setFrameShape(QFrame.NoFrame)
+        scroll.setStyleSheet("QScrollArea { border: none; background: transparent; }")
+        content_widget.setSizePolicy(QSizePolicy.Expanding, QSizePolicy.Preferred)
+        scroll.setWidget(content_widget)
+        return scroll
+
     def __init__(self, db):
         super().__init__()
         self.db = db
         self.current_mode = 'password'
+        self.api = APIClient()
+        self.remember_file = os.path.join('configs', 'remember_login.json')
         self.init_ui()
         self.apply_apple_theme()
         self.init_sms_service()
+        self.load_remembered_login()
     
     def init_sms_service(self):
         sms_service.template_id = "v3aDVjBz1VjJeX9M"
         self.use_test_code = False
+
+    def load_remembered_login(self):
+        try:
+            if not os.path.exists(self.remember_file):
+                return
+            with open(self.remember_file, 'r', encoding='utf-8') as f:
+                data = json.load(f)
+            self.pwd_login_username.setText(data.get('username', '') or '')
+            self.pwd_login_password.setText(data.get('password', '') or '')
+            self.remember_login_check.setChecked(bool(data.get('remember', False)))
+        except Exception:
+            pass
+
+    def save_remembered_login(self):
+        os.makedirs(os.path.dirname(self.remember_file), exist_ok=True)
+        if self.remember_login_check.isChecked():
+            data = {
+                'remember': True,
+                'username': self.pwd_login_username.text().strip(),
+                'password': self.pwd_login_password.text().strip(),
+            }
+        else:
+            data = {'remember': False, 'username': '', 'password': ''}
+        with open(self.remember_file, 'w', encoding='utf-8') as f:
+            json.dump(data, f, ensure_ascii=False, indent=2)
     
     def apply_apple_theme(self):
         palette = QPalette()
@@ -808,19 +920,33 @@ class LoginWindow(QWidget):
     
     def init_ui(self):
         self.setWindowTitle('兔线')
-        self.setMinimumSize(1200, 1000)
-        self.resize(1600, 1100)
-        
+        # 窗口左上角图标（登录页）
+        _icon_candidates = [
+            os.path.join(os.path.dirname(os.path.dirname(__file__)), 'assets', 'logo.png'),
+            os.path.join(os.path.dirname(os.path.dirname(__file__)), 'website', 'images', 'logo.png'),
+        ]
+        for _ip in _icon_candidates:
+            if os.path.exists(_ip):
+                self.setWindowIcon(QIcon(_ip))
+                break
+
+        # UI-003: 统一最小窗口尺寸为 1024x768
+        self.setMinimumSize(1024, 768)
+        if sys.platform.startswith('win'):
+            self.resize(1360, 900)
+        else:
+            self.resize(1280, 850)
+
         main_layout = QHBoxLayout()
         main_layout.setContentsMargins(0, 0, 0, 0)
         main_layout.setSpacing(0)
-        
+
         left_panel = self.create_left_panel()
-        main_layout.addWidget(left_panel, 1)
-        
+        main_layout.addWidget(left_panel, 5 if sys.platform.startswith('win') else 1)
+
         right_panel = self.create_right_panel()
-        main_layout.addWidget(right_panel, 1)
-        
+        main_layout.addWidget(right_panel, 5 if sys.platform.startswith('win') else 1)
+
         self.setLayout(main_layout)
         self.setup_login_interactions()
     
@@ -829,7 +955,10 @@ class LoginWindow(QWidget):
         panel.setStyleSheet('background-color: #E8DEF8;')
 
         layout = QVBoxLayout(panel)
-        layout.setContentsMargins(18, 18, 18, 18)
+        if sys.platform.startswith('win'):
+            layout.setContentsMargins(28, 24, 28, 24)
+        else:
+            layout.setContentsMargins(18, 18, 18, 18)
         layout.setSpacing(0)
 
         self.cartoon_stage = CartoonStage(panel)
@@ -842,23 +971,35 @@ class LoginWindow(QWidget):
         panel.setStyleSheet('background-color: #FFFBFE;')
 
         outer = QVBoxLayout(panel)
-        outer.setContentsMargins(42, 28, 42, 28)
+        if sys.platform.startswith('win'):
+            outer.setContentsMargins(22, 16, 22, 16)
+        else:
+            outer.setContentsMargins(42, 28, 42, 28)
         outer.setSpacing(0)
         outer.setAlignment(Qt.AlignCenter)
 
         self.login_card = QFrame()
-        self.login_card.setMaximumWidth(560)
+        if sys.platform.startswith('win'):
+            # 固定右侧区域宽度：保证所有文案完整显示
+            self.login_card.setMinimumWidth(820)
+            self.login_card.setMaximumWidth(820)
+        else:
+            self.login_card.setMaximumWidth(560)
         self.login_card.setStyleSheet("""
             QFrame {
                 background-color: #FFFFFF;
                 border: none;
-                border-radius: 28px;
+                border-radius: 0px;
             }
         """)
 
         card_layout = QVBoxLayout(self.login_card)
-        card_layout.setContentsMargins(28, 24, 28, 24)
-        card_layout.setSpacing(16)
+        if sys.platform.startswith('win'):
+            card_layout.setContentsMargins(34, 30, 34, 30)
+            card_layout.setSpacing(18)
+        else:
+            card_layout.setContentsMargins(28, 24, 28, 24)
+            card_layout.setSpacing(16)
 
         self.stacked_widget = QStackedWidget()
 
@@ -866,36 +1007,49 @@ class LoginWindow(QWidget):
         self.register_page = self.create_register_page()
         self.forgot_page = self.create_forgot_page()
 
-        self.stacked_widget.addWidget(self.login_page)
-        self.stacked_widget.addWidget(self.register_page)
-        self.stacked_widget.addWidget(self.forgot_page)
+        if sys.platform.startswith('win'):
+            self.stacked_widget.addWidget(self._wrap_scroll(self.login_page))
+            self.stacked_widget.addWidget(self._wrap_scroll(self.register_page))
+            self.stacked_widget.addWidget(self._wrap_scroll(self.forgot_page))
+        else:
+            # macOS 直接使用页面，避免出现不必要的滚动条占位
+            self.stacked_widget.addWidget(self.login_page)
+            self.stacked_widget.addWidget(self.register_page)
+            self.stacked_widget.addWidget(self.forgot_page)
 
         card_layout.addWidget(self.stacked_widget)
 
         row = QHBoxLayout()
-        row.setContentsMargins(2, 2, 2, 0)
-        row.setSpacing(14)
+        row.setContentsMargins(2, 8 if is_windows() else 2, 2, 2)
+        row.setSpacing(20 if is_windows() else 14)
         row.setAlignment(Qt.AlignCenter)
 
+        tk = ui_tokens()
+
         self.login_tab_btn = TabButton('登录')
-        self.login_tab_btn.setMinimumWidth(104)
+        self.login_tab_btn.setMinimumWidth(tk['main_tab_min_w'])
         self.login_tab_btn.setChecked(True)
         self.login_tab_btn.clicked.connect(lambda: self.switch_top_tab('login'))
         row.addWidget(self.login_tab_btn)
 
         self.register_tab_btn = TabButton('注册')
-        self.register_tab_btn.setMinimumWidth(104)
+        self.register_tab_btn.setMinimumWidth(tk['main_tab_min_w'])
         self.register_tab_btn.clicked.connect(lambda: self.switch_top_tab('register'))
         row.addWidget(self.register_tab_btn)
 
         self.forgot_tab_btn = TabButton('找回密码')
-        self.forgot_tab_btn.setMinimumWidth(104)
+        self.forgot_tab_btn.setMinimumWidth(tk['main_tab_min_w'])
         self.forgot_tab_btn.clicked.connect(lambda: self.switch_top_tab('forgot'))
         row.addWidget(self.forgot_tab_btn)
 
         card_layout.addLayout(row)
 
-        outer.addWidget(self.login_card, 0, Qt.AlignCenter)
+        if is_windows():
+            outer.addSpacing(10)
+            outer.addWidget(self.login_card, 1)
+            outer.addSpacing(10)
+        else:
+            outer.addWidget(self.login_card, 0, Qt.AlignCenter)
 
         return panel
     
@@ -903,22 +1057,22 @@ class LoginWindow(QWidget):
         page = QWidget()
         layout = QVBoxLayout()
         layout.setContentsMargins(0, 0, 0, 0)
-        layout.setSpacing(20)
+        layout.setSpacing(24 if sys.platform.startswith('win') else 20)
         
         login_mode_tabs = QWidget()
         mode_layout = QHBoxLayout()
         mode_layout.setContentsMargins(0, 0, 0, 0)
-        mode_layout.setSpacing(8)
+        mode_layout.setSpacing(12 if sys.platform.startswith('win') else 8)
         mode_layout.setAlignment(Qt.AlignCenter)
         
         self.password_login_btn = TabButton('密码登录')
-        self.password_login_btn.setMinimumWidth(132)
+        self.password_login_btn.setMinimumWidth(188 if sys.platform.startswith('win') else 132)
         self.password_login_btn.setChecked(True)
         self.password_login_btn.clicked.connect(lambda: self.switch_login_mode('password'))
         mode_layout.addWidget(self.password_login_btn)
         
         self.sms_login_btn = TabButton('验证码登录')
-        self.sms_login_btn.setMinimumWidth(132)
+        self.sms_login_btn.setMinimumWidth(188 if sys.platform.startswith('win') else 132)
         self.sms_login_btn.clicked.connect(lambda: self.switch_login_mode('sms'))
         mode_layout.addWidget(self.sms_login_btn)
 
@@ -932,7 +1086,10 @@ class LoginWindow(QWidget):
         self.login_stacked.addWidget(self.sms_login_page)
         layout.addWidget(self.login_stacked)
         
-        layout.addStretch()
+        if is_windows():
+            layout.addSpacing(6)
+        else:
+            layout.addStretch()
         
         page.setLayout(layout)
         return page
@@ -941,10 +1098,10 @@ class LoginWindow(QWidget):
         page = QWidget()
         layout = QVBoxLayout()
         layout.setContentsMargins(0, 0, 0, 0)
-        layout.setSpacing(14)
+        layout.setSpacing(18 if sys.platform.startswith('win') else 14)
 
         username_label = QLabel('用户名 / 手机号')
-        username_label.setFont(QFont('Roboto', 13, QFont.Medium))
+        username_label.setFont(QFont('Microsoft YaHei' if sys.platform.startswith('win') else '.AppleSystemUIFont', 12 if sys.platform.startswith('win') else 13, QFont.DemiBold if sys.platform.startswith('win') else QFont.Medium))
         username_label.setStyleSheet('color: #49454F;')
         layout.addWidget(username_label)
 
@@ -952,7 +1109,7 @@ class LoginWindow(QWidget):
         layout.addWidget(self.pwd_login_username)
 
         password_label = QLabel('密码')
-        password_label.setFont(QFont('Roboto', 13, QFont.Medium))
+        password_label.setFont(QFont('Microsoft YaHei' if sys.platform.startswith('win') else '.AppleSystemUIFont', 12 if sys.platform.startswith('win') else 13, QFont.DemiBold if sys.platform.startswith('win') else QFont.Medium))
         password_label.setStyleSheet('color: #49454F;')
         layout.addWidget(password_label)
 
@@ -966,22 +1123,31 @@ class LoginWindow(QWidget):
 
         self.pwd_toggle_btn = QPushButton('👁')
         self.pwd_toggle_btn.setCheckable(True)
-        self.pwd_toggle_btn.setFixedSize(44, 44)
+        self.pwd_toggle_btn.setFixedSize(58 if sys.platform.startswith('win') else 44, 58 if sys.platform.startswith('win') else 44)
         self.pwd_toggle_btn.setStyleSheet("""
             QPushButton {
                 background-color: #F3EDF7;
-                border: 1px solid rgba(121,116,126,0.36);
+                border: none;
                 border-radius: 22px;
                 font-size: 16px;
             }
-            QPushButton:hover { background-color: #E8DEF8; }
+            QPushButton:hover { background-color: #F3EDF7; }
         """)
         self.pwd_toggle_btn.clicked.connect(self.toggle_password_login_visibility)
         password_row.addWidget(self.pwd_toggle_btn)
         layout.addLayout(password_row)
 
+        remember_row = QHBoxLayout()
+        remember_row.setContentsMargins(2, 0, 0, 0)
+        self.remember_login_check = QCheckBox('保存登录账号与密码')
+        self.remember_login_check.setFont(QFont('Microsoft YaHei' if sys.platform.startswith('win') else '.AppleSystemUIFont', 12 if sys.platform.startswith('win') else 12, QFont.DemiBold if sys.platform.startswith('win') else QFont.Normal))
+        self.remember_login_check.setStyleSheet('color: #4B5563;')
+        remember_row.addWidget(self.remember_login_check)
+        remember_row.addStretch()
+        layout.addLayout(remember_row)
+
         captcha_label = QLabel('验证码')
-        captcha_label.setFont(QFont('Roboto', 13, QFont.Medium))
+        captcha_label.setFont(QFont('Microsoft YaHei' if sys.platform.startswith('win') else '.AppleSystemUIFont', 12 if sys.platform.startswith('win') else 13, QFont.DemiBold if sys.platform.startswith('win') else QFont.Medium))
         captcha_label.setStyleSheet('color: #49454F;')
         layout.addWidget(captcha_label)
 
@@ -991,10 +1157,10 @@ class LoginWindow(QWidget):
 
         self.pwd_login_captcha_input = AppleInput('请输入验证码')
         self.pwd_login_captcha_input.setMaxLength(4)
-        captcha_layout.addWidget(self.pwd_login_captcha_input, 1)
+        captcha_layout.addWidget(self.pwd_login_captcha_input, 3)
 
         self.pwd_login_captcha = CaptchaWidget()
-        captcha_layout.addWidget(self.pwd_login_captcha)
+        captcha_layout.addWidget(self.pwd_login_captcha, 2, Qt.AlignRight)
         layout.addLayout(captcha_layout)
 
         layout.addSpacing(8)
@@ -1003,45 +1169,6 @@ class LoginWindow(QWidget):
         self.pwd_login_btn.clicked.connect(self.handle_password_login)
         layout.addWidget(self.pwd_login_btn)
 
-        debug_btn_row = QHBoxLayout()
-        debug_btn_row.setContentsMargins(0, 4, 0, 0)
-        debug_btn_row.setSpacing(10)
-
-        self.quick_test_btn = QPushButton('快捷测试登录')
-        self.quick_test_btn.setFixedSize(160, 42)
-        self.quick_test_btn.setFont(QFont('Roboto', 12, QFont.Medium))
-        self.quick_test_btn.setStyleSheet("""
-            QPushButton {
-                background-color: #EEE7F7;
-                color: #433960;
-                border: none;
-                border-radius: 12px;
-                padding: 0 14px;
-            }
-            QPushButton:hover { background-color: #E2D8F3; }
-            QPushButton:pressed { background-color: #D8CBEF; }
-        """)
-        self.quick_test_btn.clicked.connect(self.quick_test_login)
-        debug_btn_row.addWidget(self.quick_test_btn)
-
-        self.admin_quick_btn = QPushButton('管理员测试')
-        self.admin_quick_btn.setFixedSize(160, 42)
-        self.admin_quick_btn.setFont(QFont('Roboto', 12, QFont.Medium))
-        self.admin_quick_btn.setStyleSheet("""
-            QPushButton {
-                background-color: #F3E6E6;
-                color: #6A2F2F;
-                border: none;
-                border-radius: 12px;
-                padding: 0 14px;
-            }
-            QPushButton:hover { background-color: #EED7D7; }
-            QPushButton:pressed { background-color: #E5C9C9; }
-        """)
-        self.admin_quick_btn.clicked.connect(self.admin_quick_login)
-        debug_btn_row.addWidget(self.admin_quick_btn)
-
-        layout.addLayout(debug_btn_row)
 
         page.setLayout(layout)
         return page
@@ -1071,17 +1198,19 @@ class LoginWindow(QWidget):
         
         self.sms_login_code = AppleInput('请输入验证码')
         self.sms_login_code.setMaxLength(6)
-        code_layout.addWidget(self.sms_login_code, 1)
-        
+        code_layout.addWidget(self.sms_login_code, 3)
+
         self.sms_login_send_btn = QPushButton('获取验证码')
-        self.sms_login_send_btn.setFont(QFont('.AppleSystemUIFont', 15, QFont.Medium))
-        self.sms_login_send_btn.setFixedSize(132, 60)
+        self.sms_login_send_btn.setFont(QFont('Microsoft YaHei' if is_windows() else '.AppleSystemUIFont', 14 if is_windows() else 13, QFont.DemiBold if is_windows() else QFont.Medium))
+        self.sms_login_send_btn.setFixedHeight(56)
+        self.sms_login_send_btn.setMinimumWidth(148 if is_windows() else 124)
         self.sms_login_send_btn.setStyleSheet("""
             QPushButton {
                 background-color: #007AFF;
                 color: white;
                 border-radius: 14px;
                 border: none;
+                padding: 0 12px;
             }
             QPushButton:hover {
                 background-color: #0056CC;
@@ -1095,7 +1224,7 @@ class LoginWindow(QWidget):
             }
         """)
         self.sms_login_send_btn.clicked.connect(lambda: self.send_sms_code('login'))
-        code_layout.addWidget(self.sms_login_send_btn)
+        code_layout.addWidget(self.sms_login_send_btn, 2, Qt.AlignRight)
         
         layout.addLayout(code_layout)
         
@@ -1251,17 +1380,19 @@ class LoginWindow(QWidget):
         
         self.register_code_input = AppleInput('请输入验证码')
         self.register_code_input.setMaxLength(6)
-        code_layout.addWidget(self.register_code_input, 1)
-        
+        code_layout.addWidget(self.register_code_input, 3)
+
         self.register_send_btn = QPushButton('获取验证码')
-        self.register_send_btn.setFont(QFont('.AppleSystemUIFont', 15, QFont.Medium))
-        self.register_send_btn.setFixedSize(132, 60)
+        self.register_send_btn.setFont(QFont('Microsoft YaHei' if sys.platform.startswith('win') else '.AppleSystemUIFont', 14 if is_windows() else 13, QFont.DemiBold if is_windows() else QFont.Medium))
+        self.register_send_btn.setFixedHeight(56)
+        self.register_send_btn.setMinimumWidth(148 if is_windows() else 124)
         self.register_send_btn.setStyleSheet("""
             QPushButton {
                 background-color: #007AFF;
                 color: white;
                 border-radius: 14px;
                 border: none;
+                padding: 0 12px;
             }
             QPushButton:hover {
                 background-color: #0056CC;
@@ -1275,7 +1406,7 @@ class LoginWindow(QWidget):
             }
         """)
         self.register_send_btn.clicked.connect(lambda: self.send_sms_code('register'))
-        code_layout.addWidget(self.register_send_btn)
+        code_layout.addWidget(self.register_send_btn, 2, Qt.AlignRight)
         
         layout.addLayout(code_layout)
         
@@ -1340,17 +1471,19 @@ class LoginWindow(QWidget):
         
         self.forgot_code_input = AppleInput('请输入验证码')
         self.forgot_code_input.setMaxLength(6)
-        code_layout.addWidget(self.forgot_code_input, 1)
-        
+        code_layout.addWidget(self.forgot_code_input, 3)
+
         self.forgot_send_btn = QPushButton('获取验证码')
-        self.forgot_send_btn.setFont(QFont('.AppleSystemUIFont', 15, QFont.Medium))
-        self.forgot_send_btn.setFixedSize(132, 60)
+        self.forgot_send_btn.setFont(QFont('Microsoft YaHei' if sys.platform.startswith('win') else '.AppleSystemUIFont', 14 if is_windows() else 13, QFont.DemiBold if is_windows() else QFont.Medium))
+        self.forgot_send_btn.setFixedHeight(56)
+        self.forgot_send_btn.setMinimumWidth(148 if is_windows() else 124)
         self.forgot_send_btn.setStyleSheet("""
             QPushButton {
                 background-color: #007AFF;
                 color: white;
                 border-radius: 14px;
                 border: none;
+                padding: 0 12px;
             }
             QPushButton:hover {
                 background-color: #0056CC;
@@ -1364,7 +1497,7 @@ class LoginWindow(QWidget):
             }
         """)
         self.forgot_send_btn.clicked.connect(lambda: self.send_sms_code('forgot'))
-        code_layout.addWidget(self.forgot_send_btn)
+        code_layout.addWidget(self.forgot_send_btn, 2, Qt.AlignRight)
         
         layout.addLayout(code_layout)
         
@@ -1631,71 +1764,23 @@ class LoginWindow(QWidget):
     
     def complete_password_login(self, username, password):
         self.pwd_login_btn.hide_loading()
-        
-        if username == 'admin' and password == 'admin123':
+
+        # 仅走线上 API 认证，不再使用本地数据库兜底
+        ok, result = self.api.login_password(username, password)
+        if ok:
             if hasattr(self, 'cartoon_stage'):
                 self.cartoon_stage.set_login_outcome(True)
-            self.login_success.emit({'type': 'admin', 'data': {'username': 'admin'}})
+            self.save_remembered_login()
+            self.login_success.emit(result)
             return
-        
-        user = self.db.get_user_by_username(username)
-        if not user and self.is_valid_phone(username):
-            user = self.db.get_user_by_phone(username)
-        
-        supplier = None
-        if not user:
-            supplier = self.db.get_supplier_by_username(username)
-            if not supplier and self.is_valid_phone(username):
-                supplier = self.db.get_supplier_by_phone(username)
-        
-        if user:
-            if self.db.verify_password(password, user['password_hash']):
-                if not user['is_active']:
-                    if hasattr(self, 'cartoon_stage'):
-                        self.cartoon_stage.set_login_outcome(False)
-                    QMessageBox.warning(self, '提示', '账号已被禁用，请联系管理员')
-                    return
-                if hasattr(self, 'cartoon_stage'):
-                    self.cartoon_stage.set_login_outcome(True)
-                self.login_success.emit({'type': 'user', 'data': user})
-            else:
-                if hasattr(self, 'cartoon_stage'):
-                    self.cartoon_stage.set_login_outcome(False)
-                QMessageBox.warning(self, '提示', '密码错误')
-        elif supplier:
-            if self.db.verify_password(password, supplier['password_hash']):
-                if not supplier['is_approved']:
-                    if hasattr(self, 'cartoon_stage'):
-                        self.cartoon_stage.set_login_outcome(False)
-                    QMessageBox.warning(self, '提示', '账号正在审核中，请联系管理员')
-                    return
-                if hasattr(self, 'cartoon_stage'):
-                    self.cartoon_stage.set_login_outcome(True)
-                self.login_success.emit({'type': 'supplier', 'data': supplier})
-            else:
-                if hasattr(self, 'cartoon_stage'):
-                    self.cartoon_stage.set_login_outcome(False)
-                QMessageBox.warning(self, '提示', '密码错误')
-        else:
-            if hasattr(self, 'cartoon_stage'):
-                self.cartoon_stage.set_login_outcome(False)
-            QMessageBox.warning(self, '提示', '用户不存在')
+
+        if hasattr(self, 'cartoon_stage'):
+            self.cartoon_stage.set_login_outcome(False)
+        QMessageBox.warning(self, '登录失败', str(result or '登录失败，请稍后重试'))
     
     def handle_sms_login(self):
-        phone = self.sms_login_phone.text().strip()
-        code = self.sms_login_code.text().strip()
-        
-        if not phone or not code:
-            QMessageBox.warning(self, '提示', '请填写所有信息')
-            return
-        
-        if not sms_service.verify_code(phone, code):
-            QMessageBox.warning(self, '提示', '验证码错误或已过期')
-            return
-        
-        self.sms_login_btn.show_loading('登录中...')
-        
-        QTimer.singleShot(800, lambda: self.complete_sms_login(phone))
+        QMessageBox.information(self, '提示', '验证码登录暂未接入线上 API，请使用密码登录')
+        return
     
     def complete_sms_login(self, phone):
         self.sms_login_btn.hide_loading()
@@ -1854,111 +1939,37 @@ class LoginWindow(QWidget):
         password = self.register_password.text().strip()
         confirm = self.register_confirm.text().strip()
         code = self.register_code_input.text().strip()
-        
+
         if not username or not phone or not email or not password or not confirm or not code:
-            QMessageBox.warning(self, '提示', '请填写所有信息')
+            QMessageBox.warning(self, '提示', '请填写完整信息')
             return
-        
         if not self.is_valid_phone(phone):
             QMessageBox.warning(self, '提示', '请输入正确的手机号')
             return
-        
         if not self.is_strong_password(password):
-            QMessageBox.warning(self, '提示', '密码必须至少8位，包含大写字母、小写字母和数字')
+            QMessageBox.warning(self, '提示', '密码至少8位，需包含大小写字母和数字')
             return
-        
         if password != confirm:
-            QMessageBox.warning(self, '提示', '两次输入的密码不一致')
+            QMessageBox.warning(self, '提示', '两次密码不一致')
             return
-        
-        if role == '服装设计师':
-            if self.db.get_user_by_username(username):
-                QMessageBox.warning(self, '提示', '用户名已注册，请更换')
-                return
-            if self.db.get_user_by_email(email):
-                QMessageBox.warning(self, '提示', '邮箱已注册，请更换')
-                return
-            if self.db.get_user_by_phone(phone):
-                QMessageBox.warning(self, '提示', '手机号已注册，请更换')
-                return
-        else:
-            if self.db.get_supplier_by_username(username):
-                QMessageBox.warning(self, '提示', '用户名已注册，请更换')
-                return
-            if self.db.get_supplier_by_email(email):
-                QMessageBox.warning(self, '提示', '邮箱已注册，请更换')
-                return
-            if self.db.get_supplier_by_phone(phone):
-                QMessageBox.warning(self, '提示', '手机号已注册，请更换')
-                return
-        
         if not sms_service.verify_code(phone, code):
             QMessageBox.warning(self, '提示', '验证码错误或已过期')
             return
-        
+
         self.register_btn.show_loading('注册中...')
-        
-        QTimer.singleShot(800, lambda: self.complete_register(role, username, phone, email, password))
+        QTimer.singleShot(300, lambda: self.complete_register(role, username, phone, email, password))
     
     def complete_register(self, role, username, phone, email, password):
         self.register_btn.hide_loading()
-        
-        print(f"[DEBUG] 注册开始: role={role}, username={username}, phone={phone}, email={email}")
-        
-        if role == '服装设计师':
-            print(f"[DEBUG] 检查用户名: {username}")
-            if self.db.get_user_by_username(username):
-                print(f"[DEBUG] 用户名已存在")
-                QMessageBox.warning(self, '提示', '用户名已存在')
-                return
-            
-            print(f"[DEBUG] 检查手机号: {phone}")
-            if self.db.get_user_by_phone(phone):
-                print(f"[DEBUG] 手机号已被注册")
-                QMessageBox.warning(self, '提示', '手机号已被注册')
-                return
-            
-            try:
-                print(f"[DEBUG] 尝试创建用户")
-                user_id = self.db.create_user_with_phone(username, email, phone, password)
-                print(f"[DEBUG] 创建用户结果: {user_id}")
-                if user_id:
-                    QMessageBox.information(self, '成功', '注册成功！请登录')
-                    self.switch_top_tab('login')
-                else:
-                    QMessageBox.warning(self, '提示', '注册失败，请重试')
-            except Exception as e:
-                print(f"[DEBUG] 创建用户异常: {str(e)}")
-                import traceback
-                traceback.print_exc()
-                QMessageBox.warning(self, '错误', f'注册失败: {str(e)}')
-        else:
-            print(f"[DEBUG] 检查供应商用户名: {username}")
-            if self.db.get_supplier_by_username(username):
-                print(f"[DEBUG] 供应商用户名已存在")
-                QMessageBox.warning(self, '提示', '用户名已存在')
-                return
-            
-            print(f"[DEBUG] 检查供应商手机号: {phone}")
-            if self.db.get_supplier_by_phone(phone):
-                print(f"[DEBUG] 供应商手机号已被注册")
-                QMessageBox.warning(self, '提示', '手机号已被注册')
-                return
-            
-            try:
-                print(f"[DEBUG] 尝试创建供应商")
-                supplier_id = self.db.create_supplier_with_phone(username, email, phone, password, '', '', '')
-                print(f"[DEBUG] 创建供应商结果: {supplier_id}")
-                if supplier_id:
-                    QMessageBox.information(self, '成功', '注册成功！请等待管理员审核后登录')
-                    self.switch_top_tab('login')
-                else:
-                    QMessageBox.warning(self, '提示', '注册失败，请重试')
-            except Exception as e:
-                print(f"[DEBUG] 创建供应商异常: {str(e)}")
-                import traceback
-                traceback.print_exc()
-                QMessageBox.warning(self, '错误', f'注册失败: {str(e)}')
+
+        ok, result = self.api.register(role, username, phone, email, password)
+        if ok:
+            msg = (result or {}).get('message', '注册成功，请登录') if isinstance(result, dict) else '注册成功，请登录'
+            QMessageBox.information(self, '成功', str(msg))
+            self.switch_top_tab('login')
+            return
+
+        QMessageBox.warning(self, '提示', str(result or '注册失败，请重试'))
     
     def handle_forgot_password(self):
         role = '服装设计师' if self.forgot_role_designer.isChecked() else '面料供应商'
@@ -1966,52 +1977,37 @@ class LoginWindow(QWidget):
         code = self.forgot_code_input.text().strip()
         password = self.forgot_password.text().strip()
         confirm = self.forgot_confirm.text().strip()
-        
+
         if not phone or not code or not password or not confirm:
-            QMessageBox.warning(self, '提示', '请填写所有信息')
+            QMessageBox.warning(self, '提示', '请填写完整信息')
             return
-        
         if not self.is_valid_phone(phone):
             QMessageBox.warning(self, '提示', '请输入正确的手机号')
             return
-        
         if not self.is_strong_password(password):
-            QMessageBox.warning(self, '提示', '密码必须至少8位，包含大写字母、小写字母和数字')
+            QMessageBox.warning(self, '提示', '密码至少8位，需包含大小写字母和数字')
             return
-        
         if password != confirm:
-            QMessageBox.warning(self, '提示', '两次输入的密码不一致')
+            QMessageBox.warning(self, '提示', '两次密码不一致')
             return
-        
         if not sms_service.verify_code(phone, code):
             QMessageBox.warning(self, '提示', '验证码错误或已过期')
             return
-        
+
         self.forgot_btn.show_loading('重置中...')
-        
-        QTimer.singleShot(800, lambda: self.complete_forgot_password(role, phone, password))
+        QTimer.singleShot(300, lambda: self.complete_forgot_password(role, phone, password))
     
     def complete_forgot_password(self, role, phone, password):
         self.forgot_btn.hide_loading()
-        
-        if role == '服装设计师':
-            user = self.db.get_user_by_phone(phone)
-            if not user:
-                QMessageBox.warning(self, '提示', '该手机号未注册')
-                return
-            
-            self.db.update_user_password(user['id'], password)
-            QMessageBox.information(self, '成功', '密码重置成功！请登录')
+
+        ok, result = self.api.reset_password(role, phone, password)
+        if ok:
+            msg = (result or {}).get('message', '密码重置成功，请登录') if isinstance(result, dict) else '密码重置成功，请登录'
+            QMessageBox.information(self, '成功', str(msg))
             self.switch_top_tab('login')
-        else:
-            supplier = self.db.get_supplier_by_phone(phone)
-            if not supplier:
-                QMessageBox.warning(self, '提示', '该手机号未注册')
-                return
-            
-            self.db.update_supplier_password(supplier['id'], password)
-            QMessageBox.information(self, '成功', '密码重置成功！请登录')
-            self.switch_top_tab('login')
+            return
+
+        QMessageBox.warning(self, '提示', str(result or '密码重置失败，请重试'))
     
     def quick_test_login(self):
         test_user = self.db.get_user_by_username('testuser')
@@ -2064,6 +2060,37 @@ class LoginWindow(QWidget):
             'type': 'user',
             'data': user_dict,
             'is_admin': is_admin
+        }
+
+        self.login_success.emit(login_data)
+
+    def supplier_quick_login(self):
+        supplier = self.db.get_supplier_by_username('testsupplier')
+        if not supplier:
+            supplier_id = self.db.create_supplier_with_phone(
+                'testsupplier',
+                'supplier_test@example.com',
+                '13800008888',
+                'Test123',
+                '测试面料供应商',
+                '微信：zxh_sc',
+                ''
+            )
+            if supplier_id:
+                # 快捷登录直接通过审核，避免卡在审批流程
+                self.db.approve_supplier(supplier_id)
+                supplier = self.db.get_supplier_by_id(supplier_id)
+
+        if not supplier:
+            QMessageBox.warning(self, '提示', '创建供应商测试账号失败，请稍后重试')
+            return
+
+        supplier_dict = dict(supplier)
+        supplier_dict['is_approved'] = 1
+        login_data = {
+            'type': 'supplier',
+            'data': supplier_dict,
+            'is_admin': False
         }
 
         self.login_success.emit(login_data)

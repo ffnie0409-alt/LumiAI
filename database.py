@@ -16,13 +16,30 @@
 
 import sqlite3
 import hashlib
-from datetime import datetime
+from datetime import datetime, timedelta
 import os
+import re
+import bcrypt
 
-# 数据库文件路径（项目根目录）
-DB_PATH = "app_data.db"
-IMAGES_DIR = "generated_images"  # 旧版兼容目录
-FABRIC_DIR = "fabric_images"     # 旧版兼容目录
+
+def _resolve_shared_data_dir():
+    """统一数据目录：源码版/打包版共用同一份用户数据。"""
+    # 生产环境强制固定目录，彻底杜绝多库问题
+    if os.name == 'nt':
+        base = os.environ.get('APPDATA') or os.path.expanduser('~')
+        return os.path.join(base, 'LumiAI')
+
+    # macOS / Linux
+    return os.path.join(os.path.expanduser('~'), '.lumi_ai')
+
+
+DATA_DIR = _resolve_shared_data_dir()
+os.makedirs(DATA_DIR, exist_ok=True)
+
+# 数据库与历史目录统一放到 DATA_DIR，避免运行目录变化导致多库
+DB_PATH = os.path.join(DATA_DIR, 'app_data.db')
+IMAGES_DIR = os.path.join(DATA_DIR, 'generated_images')
+FABRIC_DIR = os.path.join(DATA_DIR, 'fabric_images')
 
 os.makedirs(IMAGES_DIR, exist_ok=True)
 os.makedirs(FABRIC_DIR, exist_ok=True)
@@ -41,8 +58,15 @@ class Database:
 
     def get_connection(self):
         """创建并返回新的数据库连接，结果行支持列名访问。"""
-        conn = sqlite3.connect(self.db_path)
+        conn = sqlite3.connect(self.db_path, timeout=8, check_same_thread=False)
         conn.row_factory = sqlite3.Row
+        try:
+            conn.execute('PRAGMA journal_mode=WAL;')
+            conn.execute('PRAGMA synchronous=NORMAL;')
+            conn.execute('PRAGMA busy_timeout=5000;')
+            conn.execute('PRAGMA foreign_keys=ON;')
+        except sqlite3.OperationalError:
+            pass
         return conn
 
     def init_db(self):
@@ -79,6 +103,7 @@ class Database:
                 company_name TEXT NOT NULL,
                 contact_info TEXT,
                 qualification TEXT,
+                balance REAL DEFAULT 0.0,
                 is_approved INTEGER DEFAULT 0,
                 is_active INTEGER DEFAULT 1,
                 created_at TEXT DEFAULT CURRENT_TIMESTAMP
@@ -101,6 +126,23 @@ class Database:
             cursor.execute('ALTER TABLE suppliers ADD COLUMN phone TEXT')
         except sqlite3.OperationalError:
             pass
+
+        try:
+            cursor.execute('ALTER TABLE suppliers ADD COLUMN balance REAL DEFAULT 0.0')
+        except sqlite3.OperationalError:
+            pass
+
+        # 登录安全字段：失败计数与临时锁定截止时间
+        for alter_sql in [
+            'ALTER TABLE users ADD COLUMN failed_login_count INTEGER DEFAULT 0',
+            'ALTER TABLE users ADD COLUMN locked_until TEXT',
+            'ALTER TABLE suppliers ADD COLUMN failed_login_count INTEGER DEFAULT 0',
+            'ALTER TABLE suppliers ADD COLUMN locked_until TEXT',
+        ]:
+            try:
+                cursor.execute(alter_sql)
+            except sqlite3.OperationalError:
+                pass
 
         # ── 面料表 ──────────────────────────────────────────────
         cursor.execute('''
@@ -126,6 +168,12 @@ class Database:
             except sqlite3.OperationalError:
                 pass
 
+        # 同一供应商下禁止重复面料编号；不同供应商可重复
+        try:
+            cursor.execute('CREATE UNIQUE INDEX IF NOT EXISTS idx_fabrics_supplier_fabric_no ON fabrics(supplier_id, fabric_no)')
+        except sqlite3.OperationalError:
+            pass
+
         # ── 交易记录表（预留）───────────────────────────────────
         cursor.execute('''
             CREATE TABLE IF NOT EXISTS transactions (
@@ -150,6 +198,107 @@ class Database:
                 cost REAL NOT NULL,
                 created_at TEXT DEFAULT CURRENT_TIMESTAMP,
                 FOREIGN KEY (user_id) REFERENCES users(id)
+            )
+        ''')
+
+        # ── 预扣费流水（线上扣费闭环）────────────────────────────
+        cursor.execute('''
+            CREATE TABLE IF NOT EXISTS billing_precharges (
+                id INTEGER PRIMARY KEY AUTOINCREMENT,
+                user_id INTEGER NOT NULL,
+                scene TEXT,
+                amount REAL NOT NULL,
+                status TEXT NOT NULL DEFAULT 'pending',
+                reason TEXT,
+                created_at TEXT DEFAULT CURRENT_TIMESTAMP,
+                settled_at TEXT,
+                FOREIGN KEY (user_id) REFERENCES users(id)
+            )
+        ''')
+
+        # ── 生成反馈闭环表（自动优化用）──────────────────────────
+        cursor.execute('''
+            CREATE TABLE IF NOT EXISTS generation_feedback (
+                id INTEGER PRIMARY KEY AUTOINCREMENT,
+                user_id INTEGER,
+                function_type TEXT NOT NULL,
+                strategy_version TEXT DEFAULT 'v1',
+                input_json TEXT,
+                output_paths TEXT,
+                physics_score REAL,
+                structure_score REAL,
+                style_score REAL,
+                regenerated INTEGER DEFAULT 0,
+                downloaded INTEGER DEFAULT 0,
+                favorited INTEGER DEFAULT 0,
+                created_at TEXT DEFAULT CURRENT_TIMESTAMP,
+                FOREIGN KEY (user_id) REFERENCES users(id)
+            )
+        ''')
+
+        # ── 登录审计表（防爆破与安全追踪）────────────────────────
+        cursor.execute('''
+            CREATE TABLE IF NOT EXISTS login_audits (
+                id INTEGER PRIMARY KEY AUTOINCREMENT,
+                username TEXT,
+                account_type TEXT,
+                account_id INTEGER,
+                success INTEGER DEFAULT 0,
+                event_type TEXT DEFAULT 'login',
+                reason TEXT,
+                ip TEXT,
+                user_agent TEXT,
+                created_at TEXT DEFAULT CURRENT_TIMESTAMP
+            )
+        ''')
+
+        # ── 卡密充值表 ──────────────────────────────────────────
+        cursor.execute('''
+            CREATE TABLE IF NOT EXISTS recharge_cards (
+                id INTEGER PRIMARY KEY AUTOINCREMENT,
+                card_code TEXT UNIQUE NOT NULL,
+                amount REAL NOT NULL,
+                status TEXT DEFAULT 'unused',
+                used_by_user_id INTEGER,
+                used_by_account_type TEXT,
+                used_by_account_id INTEGER,
+                used_at TEXT,
+                created_at TEXT DEFAULT CURRENT_TIMESTAMP,
+                FOREIGN KEY (used_by_user_id) REFERENCES users(id)
+            )
+        ''')
+
+        for col_def in ['used_by_account_type TEXT', 'used_by_account_id INTEGER']:
+            try:
+                cursor.execute(f'ALTER TABLE recharge_cards ADD COLUMN {col_def}')
+            except sqlite3.OperationalError:
+                pass
+
+        # ── 供应商交易记录表 ─────────────────────────────────────
+        cursor.execute('''
+            CREATE TABLE IF NOT EXISTS supplier_transactions (
+                id INTEGER PRIMARY KEY AUTOINCREMENT,
+                supplier_id INTEGER NOT NULL,
+                type TEXT NOT NULL,
+                amount REAL NOT NULL,
+                description TEXT,
+                created_at TEXT DEFAULT CURRENT_TIMESTAMP,
+                FOREIGN KEY (supplier_id) REFERENCES suppliers(id)
+            )
+        ''')
+
+        # ── 充值安全审计表 ───────────────────────────────────────
+        cursor.execute('''
+            CREATE TABLE IF NOT EXISTS recharge_audits (
+                id INTEGER PRIMARY KEY AUTOINCREMENT,
+                account_type TEXT,
+                account_id INTEGER,
+                card_code TEXT,
+                success INTEGER DEFAULT 0,
+                reason TEXT,
+                ip TEXT,
+                user_agent TEXT,
+                created_at TEXT DEFAULT CURRENT_TIMESTAMP
             )
         ''')
 
@@ -214,6 +363,8 @@ class Database:
                 "- 图案结构必须符合现实服装工艺逻辑，不出现不合理、无法生产的线条或造型\n"
                 "- 最终输出4K高分辨率，商业印刷级别品质"
             )),
+            ('strategy_version_default', 'v1'),
+            ('strategy_rollout_ratio_v2', '0.1'),
         ]
         for key, value in default_settings:
             cursor.execute('SELECT * FROM settings WHERE key = ?', (key,))
@@ -284,26 +435,40 @@ class Database:
     # ──────────────────────────────────────────────────────────
 
     def hash_password(self, password):
-        """明文密码 → SHA-256 哈希字符串。"""
-        return hashlib.sha256(password.encode()).hexdigest()
+        """明文密码 → bcrypt 哈希字符串。"""
+        raw = str(password or '').encode('utf-8')
+        return bcrypt.hashpw(raw, bcrypt.gensalt(rounds=12)).decode('utf-8')
+
+    def _legacy_sha256(self, password):
+        return hashlib.sha256(str(password or '').encode('utf-8')).hexdigest()
 
     def verify_password(self, password, password_hash):
-        """验证明文密码是否与哈希匹配。"""
-        return self.hash_password(password) == password_hash
+        """验证明文密码是否与哈希匹配（兼容旧 SHA-256）。"""
+        plain = str(password or '')
+        hashed = str(password_hash or '')
+        if not hashed:
+            return False
+        if hashed.startswith('$2a$') or hashed.startswith('$2b$') or hashed.startswith('$2y$'):
+            try:
+                return bcrypt.checkpw(plain.encode('utf-8'), hashed.encode('utf-8'))
+            except Exception:
+                return False
+        return self._legacy_sha256(plain) == hashed
 
     # ──────────────────────────────────────────────────────────
     # 用户 CRUD
     # ──────────────────────────────────────────────────────────
 
     def create_user(self, username, email, password, is_admin=False):
-        """创建用户（无手机号）。重复用户名/邮箱返回 None。"""
+        """创建用户（无手机号）。重复用户名/邮箱返回 None。新注册用户默认赠送30点（管理员除外）。"""
         conn = self.get_connection()
         cursor = conn.cursor()
         try:
             password_hash = self.hash_password(password)
+            init_balance = 0.0 if is_admin else 30.0
             cursor.execute(
-                'INSERT INTO users (username, email, password_hash, is_admin) VALUES (?, ?, ?, ?)',
-                (username, email, password_hash, 1 if is_admin else 0)
+                'INSERT INTO users (username, email, password_hash, is_admin, balance) VALUES (?, ?, ?, ?, ?)',
+                (username, email, password_hash, 1 if is_admin else 0, init_balance)
             )
             conn.commit()
             return cursor.lastrowid
@@ -313,14 +478,14 @@ class Database:
             conn.close()
 
     def create_user_with_phone(self, username, email, phone, password):
-        """创建用户（含手机号，短信注册流程）。冲突返回 None。"""
+        """创建用户（含手机号，短信注册流程）。冲突返回 None。新注册默认赠送30点。"""
         conn = self.get_connection()
         cursor = conn.cursor()
         try:
             password_hash = self.hash_password(password)
             cursor.execute(
-                'INSERT INTO users (username, email, phone, password_hash) VALUES (?, ?, ?, ?)',
-                (username, email, phone, password_hash)
+                'INSERT INTO users (username, email, phone, password_hash, balance) VALUES (?, ?, ?, ?, ?)',
+                (username, email, phone, password_hash, 30.0)
             )
             conn.commit()
             return cursor.lastrowid
@@ -337,6 +502,39 @@ class Database:
         user = cursor.fetchone()
         conn.close()
         return user
+
+    def register_user_login_failure(self, user_id, lock_after=5, lock_minutes=15):
+        conn = self.get_connection()
+        cursor = conn.cursor()
+        cursor.execute('SELECT failed_login_count FROM users WHERE id = ?', (user_id,))
+        row = cursor.fetchone()
+        if not row:
+            conn.close()
+            return
+        failed = int((row['failed_login_count'] or 0)) + 1
+        locked_until = None
+        if failed >= int(lock_after):
+            locked_until = (datetime.utcnow() + timedelta(minutes=int(lock_minutes))).isoformat()
+            failed = 0
+        cursor.execute('UPDATE users SET failed_login_count = ?, locked_until = ? WHERE id = ?', (failed, locked_until, user_id))
+        conn.commit()
+        conn.close()
+
+    def reset_user_login_failure(self, user_id):
+        conn = self.get_connection()
+        cursor = conn.cursor()
+        cursor.execute('UPDATE users SET failed_login_count = 0, locked_until = NULL WHERE id = ?', (user_id,))
+        conn.commit()
+        conn.close()
+
+    def is_user_locked(self, user_row):
+        ts = (user_row['locked_until'] if user_row and 'locked_until' in user_row.keys() else None)
+        if not ts:
+            return False
+        try:
+            return datetime.utcnow() < datetime.fromisoformat(str(ts))
+        except Exception:
+            return False
 
     def get_user_by_id(self, user_id):
         """按 ID 查询用户。"""
@@ -366,10 +564,34 @@ class Database:
         return user
 
     def get_all_users(self):
-        """获取所有用户，按注册时间倒序（管理员后台用）。"""
+        """获取所有用户（含最近登录/最近使用），按注册时间倒序（管理员后台用）。"""
         conn = self.get_connection()
         cursor = conn.cursor()
-        cursor.execute('SELECT * FROM users ORDER BY created_at DESC')
+        cursor.execute('''
+            SELECT
+                u.*,
+                (
+                    SELECT MAX(la.created_at)
+                    FROM login_audits la
+                    WHERE la.account_type = 'user'
+                      AND la.account_id = u.id
+                      AND la.success = 1
+                ) AS last_login_at,
+                (
+                    SELECT MAX(ts)
+                    FROM (
+                        SELECT MAX(g.created_at) AS ts FROM generations g WHERE g.user_id = u.id
+                        UNION ALL
+                        SELECT MAX(t.created_at) AS ts FROM transactions t WHERE t.user_id = u.id
+                        UNION ALL
+                        SELECT MAX(la2.created_at) AS ts
+                        FROM login_audits la2
+                        WHERE la2.account_type = 'user' AND la2.account_id = u.id AND la2.success = 1
+                    ) tmp
+                ) AS last_active_at
+            FROM users u
+            ORDER BY u.created_at DESC
+        ''')
         users = cursor.fetchall()
         conn.close()
         return users
@@ -433,14 +655,14 @@ class Database:
     # ──────────────────────────────────────────────────────────
 
     def create_supplier(self, username, email, password, company_name, contact_info, qualification):
-        """创建供应商账号（无手机号）。冲突返回 None。"""
+        """创建供应商账号（无手机号）。冲突返回 None。新注册默认赠送30点。"""
         conn = self.get_connection()
         cursor = conn.cursor()
         try:
             password_hash = self.hash_password(password)
             cursor.execute(
-                'INSERT INTO suppliers (username, email, password_hash, company_name, contact_info, qualification) VALUES (?, ?, ?, ?, ?, ?)',
-                (username, email, password_hash, company_name, contact_info, qualification)
+                'INSERT INTO suppliers (username, email, password_hash, company_name, contact_info, qualification, balance) VALUES (?, ?, ?, ?, ?, ?, ?)',
+                (username, email, password_hash, company_name, contact_info, qualification, 30.0)
             )
             conn.commit()
             return cursor.lastrowid
@@ -450,14 +672,14 @@ class Database:
             conn.close()
 
     def create_supplier_with_phone(self, username, email, phone, password, company_name, contact_info, qualification):
-        """创建供应商账号（含手机号）。冲突返回 None。"""
+        """创建供应商账号（含手机号）。冲突返回 None。新注册默认赠送30点。"""
         conn = self.get_connection()
         cursor = conn.cursor()
         try:
             password_hash = self.hash_password(password)
             cursor.execute(
-                'INSERT INTO suppliers (username, email, phone, password_hash, company_name, contact_info, qualification) VALUES (?, ?, ?, ?, ?, ?, ?)',
-                (username, email, phone, password_hash, company_name, contact_info, qualification)
+                'INSERT INTO suppliers (username, email, phone, password_hash, company_name, contact_info, qualification, balance) VALUES (?, ?, ?, ?, ?, ?, ?, ?)',
+                (username, email, phone, password_hash, company_name, contact_info, qualification, 30.0)
             )
             conn.commit()
             return cursor.lastrowid
@@ -475,6 +697,39 @@ class Database:
         conn.close()
         return supplier
 
+    def register_supplier_login_failure(self, supplier_id, lock_after=5, lock_minutes=15):
+        conn = self.get_connection()
+        cursor = conn.cursor()
+        cursor.execute('SELECT failed_login_count FROM suppliers WHERE id = ?', (supplier_id,))
+        row = cursor.fetchone()
+        if not row:
+            conn.close()
+            return
+        failed = int((row['failed_login_count'] or 0)) + 1
+        locked_until = None
+        if failed >= int(lock_after):
+            locked_until = (datetime.utcnow() + timedelta(minutes=int(lock_minutes))).isoformat()
+            failed = 0
+        cursor.execute('UPDATE suppliers SET failed_login_count = ?, locked_until = ? WHERE id = ?', (failed, locked_until, supplier_id))
+        conn.commit()
+        conn.close()
+
+    def reset_supplier_login_failure(self, supplier_id):
+        conn = self.get_connection()
+        cursor = conn.cursor()
+        cursor.execute('UPDATE suppliers SET failed_login_count = 0, locked_until = NULL WHERE id = ?', (supplier_id,))
+        conn.commit()
+        conn.close()
+
+    def is_supplier_locked(self, supplier_row):
+        ts = (supplier_row['locked_until'] if supplier_row and 'locked_until' in supplier_row.keys() else None)
+        if not ts:
+            return False
+        try:
+            return datetime.utcnow() < datetime.fromisoformat(str(ts))
+        except Exception:
+            return False
+
     def get_supplier_by_id(self, supplier_id):
         """按 ID 查询供应商。"""
         conn = self.get_connection()
@@ -483,6 +738,14 @@ class Database:
         supplier = cursor.fetchone()
         conn.close()
         return supplier
+
+    def update_supplier_balance(self, supplier_id, amount):
+        """更新供应商余额（amount 为正则充值，为负则扣费）。"""
+        conn = self.get_connection()
+        cursor = conn.cursor()
+        cursor.execute('UPDATE suppliers SET balance = balance + ? WHERE id = ?', (amount, supplier_id))
+        conn.commit()
+        conn.close()
 
     def get_supplier_by_phone(self, phone):
         """按手机号查询供应商（短信登录）。"""
@@ -559,13 +822,27 @@ class Database:
     # 面料 CRUD
     # ──────────────────────────────────────────────────────────
 
-    def add_fabric(self, supplier_id, name='', fabric_no='', composition='',
-                   weight='', width='', size='', image_path=''):
-        """供应商上传面料（初始待审核）。返回新面料 ID。"""
+    def fabric_no_exists(self, supplier_id, fabric_no):
+        """检查某供应商下是否已存在相同面料编号（忽略大小写与首尾空格）。"""
+        if not fabric_no or not str(fabric_no).strip():
+            return False
         conn = self.get_connection()
         cursor = conn.cursor()
         cursor.execute(
-            'INSERT INTO fabrics (supplier_id, name, fabric_no, composition, weight, width, size, image_path) VALUES (?, ?, ?, ?, ?, ?, ?, ?)',
+            'SELECT 1 FROM fabrics WHERE supplier_id = ? AND lower(trim(fabric_no)) = lower(trim(?)) LIMIT 1',
+            (supplier_id, str(fabric_no).strip())
+        )
+        row = cursor.fetchone()
+        conn.close()
+        return row is not None
+
+    def add_fabric(self, supplier_id, name='', fabric_no='', composition='',
+                   weight='', width='', size='', image_path=''):
+        """供应商上传面料（默认自动通过）。返回新面料 ID。"""
+        conn = self.get_connection()
+        cursor = conn.cursor()
+        cursor.execute(
+            'INSERT INTO fabrics (supplier_id, name, fabric_no, composition, weight, width, size, image_path, is_approved) VALUES (?, ?, ?, ?, ?, ?, ?, ?, 1)',
             (supplier_id, name, fabric_no, composition, weight, width, size, image_path)
         )
         conn.commit()
@@ -578,7 +855,8 @@ class Database:
         conn = self.get_connection()
         cursor = conn.cursor()
         cursor.execute('''
-            SELECT f.*, s.company_name FROM fabrics f
+            SELECT f.*, s.company_name, s.username AS supplier_username, s.contact_info
+            FROM fabrics f
             JOIN suppliers s ON f.supplier_id = s.id
             WHERE f.is_approved = 1 AND s.is_approved = 1
             ORDER BY f.created_at DESC
@@ -637,6 +915,161 @@ class Database:
         conn.close()
         return transaction_id
 
+    # ──────────────────────────────────────────────────────────
+    # 卡密充值
+    # ──────────────────────────────────────────────────────────
+
+    def batch_create_recharge_cards(self, amount, count, prefix='LUMI'):
+        """批量创建卡密。返回实际创建数量。"""
+        import uuid
+        conn = self.get_connection()
+        cursor = conn.cursor()
+        created = 0
+        for _ in range(max(0, int(count))):
+            code = f"{prefix}-{str(amount).replace('.', '')}-{uuid.uuid4().hex[:12].upper()}"
+            try:
+                cursor.execute(
+                    'INSERT INTO recharge_cards (card_code, amount, status) VALUES (?, ?, ?)',
+                    (code, float(amount), 'unused')
+                )
+                created += 1
+            except sqlite3.IntegrityError:
+                continue
+        conn.commit()
+        conn.close()
+        return created
+
+    def get_recharge_cards_by_amount(self, amount):
+        conn = self.get_connection()
+        cursor = conn.cursor()
+        cursor.execute(
+            'SELECT * FROM recharge_cards WHERE amount = ? ORDER BY created_at DESC',
+            (float(amount),)
+        )
+        rows = cursor.fetchall()
+        conn.close()
+        return rows
+
+    def search_recharge_cards(self, keyword='', amount=None):
+        """搜索卡密（可按关键字、面额过滤）。"""
+        conn = self.get_connection()
+        cursor = conn.cursor()
+
+        kw = (keyword or '').strip()
+        params = []
+        sql = 'SELECT * FROM recharge_cards WHERE 1=1'
+        if amount is not None:
+            sql += ' AND amount = ?'
+            params.append(float(amount))
+        if kw:
+            sql += ' AND card_code LIKE ?'
+            params.append(f'%{kw}%')
+        sql += ' ORDER BY created_at DESC'
+
+        cursor.execute(sql, tuple(params))
+        rows = cursor.fetchall()
+        conn.close()
+        return rows
+
+    def redeem_recharge_card(self, account_id, card_code, account_type='user'):
+        """兑换卡密：支持 user/supplier。成功返回 (True, amount, msg)。"""
+        raw_code = (card_code or '').strip()
+        matched = re.search(r'(LUMI-\d+-[A-Z0-9]{12})', raw_code.upper())
+        if matched:
+            code = matched.group(1)
+        else:
+            code = raw_code.split(',')[0].strip().upper() if raw_code else ''
+        if not code:
+            return False, 0, '卡密无效或不可用'
+
+        acct_type = (account_type or 'user').strip().lower()
+        if acct_type not in ('user', 'supplier'):
+            return False, 0, '卡密无效或不可用'
+
+        conn = self.get_connection()
+        cursor = conn.cursor()
+        try:
+            cursor.execute('BEGIN IMMEDIATE')
+            cursor.execute('SELECT id, amount, status FROM recharge_cards WHERE card_code = ?', (code,))
+            card = cursor.fetchone()
+            if not card:
+                conn.rollback()
+                conn.close()
+                return False, 0, '卡密无效或不可用'
+
+            cursor.execute(
+                "UPDATE recharge_cards SET status='used', used_by_user_id=?, used_by_account_type=?, used_by_account_id=?, used_at=CURRENT_TIMESTAMP WHERE id=? AND status='unused'",
+                (account_id if acct_type == 'user' else None, acct_type, account_id, card['id'])
+            )
+            if int(cursor.rowcount or 0) != 1:
+                conn.rollback()
+                conn.close()
+                return False, 0, '卡密无效或不可用'
+
+            amount = float(card['amount'] or 0)
+            if acct_type == 'supplier':
+                cursor.execute('UPDATE suppliers SET balance = balance + ? WHERE id = ?', (amount, account_id))
+                cursor.execute(
+                    'INSERT INTO supplier_transactions (supplier_id, type, amount, description) VALUES (?, ?, ?, ?)',
+                    (account_id, 'recharge', amount, f'卡密充值：{code}')
+                )
+            else:
+                cursor.execute('UPDATE users SET balance = balance + ? WHERE id = ?', (amount, account_id))
+                cursor.execute(
+                    'INSERT INTO transactions (user_id, type, amount, description) VALUES (?, ?, ?, ?)',
+                    (account_id, 'recharge', amount, f'卡密充值：{code}')
+                )
+
+            conn.commit()
+            conn.close()
+            return True, amount, '充值成功'
+        except Exception:
+            try:
+                conn.rollback()
+            except Exception:
+                pass
+            conn.close()
+            return False, 0, '卡密无效或不可用'
+
+    def add_recharge_audit(self, account_type, account_id, card_code, success, reason='', ip='', user_agent=''):
+        conn = self.get_connection()
+        cursor = conn.cursor()
+        cursor.execute(
+            '''
+            INSERT INTO recharge_audits (account_type, account_id, card_code, success, reason, ip, user_agent)
+            VALUES (?, ?, ?, ?, ?, ?, ?)
+            ''',
+            (
+                str(account_type or ''),
+                int(account_id or 0),
+                str(card_code or ''),
+                1 if success else 0,
+                str(reason or ''),
+                str(ip or ''),
+                str(user_agent or ''),
+            )
+        )
+        conn.commit()
+        conn.close()
+
+    def count_recent_failed_redeems(self, seconds=300, account_id=None):
+        conn = self.get_connection()
+        cursor = conn.cursor()
+        sql = '''
+            SELECT COUNT(1) AS cnt
+            FROM recharge_audits
+            WHERE success = 0
+              AND datetime(created_at) >= datetime('now', ?)
+        '''
+        params = [f'-{max(1, int(seconds))} seconds']
+        if account_id is not None:
+            sql += ' AND account_id = ?'
+            params.append(int(account_id))
+        cursor.execute(sql, tuple(params))
+        row = cursor.fetchone()
+        conn.close()
+        return int((row['cnt'] if row and 'cnt' in row.keys() else 0) or 0)
+
     def get_user_transactions(self, user_id, limit=50):
         """获取指定用户最近 N 条交易记录。"""
         conn = self.get_connection()
@@ -668,6 +1101,30 @@ class Database:
         transactions = cursor.fetchall()
         conn.close()
         return transactions
+
+    def add_supplier_transaction(self, supplier_id, type, amount, description):
+        """记录供应商交易流水。"""
+        conn = self.get_connection()
+        cursor = conn.cursor()
+        cursor.execute(
+            'INSERT INTO supplier_transactions (supplier_id, type, amount, description) VALUES (?, ?, ?, ?)',
+            (supplier_id, type, amount, description)
+        )
+        conn.commit()
+        tx_id = cursor.lastrowid
+        conn.close()
+        return tx_id
+
+    def get_supplier_transactions(self, supplier_id, limit=50):
+        conn = self.get_connection()
+        cursor = conn.cursor()
+        cursor.execute(
+            'SELECT * FROM supplier_transactions WHERE supplier_id = ? ORDER BY created_at DESC LIMIT ?',
+            (supplier_id, int(limit or 50))
+        )
+        rows = cursor.fetchall()
+        conn.close()
+        return rows
 
     # ──────────────────────────────────────────────────────────
     # AI 生成记录
@@ -722,6 +1179,154 @@ class Database:
         cursor.execute('REPLACE INTO settings (key, value) VALUES (?, ?)', (key, str(value)))
         conn.commit()
         conn.close()
+
+    def add_generation_feedback(self, user_id, function_type, strategy_version='v1', input_json='', output_paths='',
+                                physics_score=None, structure_score=None, style_score=None,
+                                regenerated=0, downloaded=0, favorited=0):
+        conn = self.get_connection()
+        cursor = conn.cursor()
+        cursor.execute(
+            '''
+            INSERT INTO generation_feedback (
+                user_id, function_type, strategy_version, input_json, output_paths,
+                physics_score, structure_score, style_score,
+                regenerated, downloaded, favorited
+            ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+            ''',
+            (
+                user_id, function_type, strategy_version, input_json, output_paths,
+                physics_score, structure_score, style_score,
+                int(bool(regenerated)), int(bool(downloaded)), int(bool(favorited))
+            )
+        )
+        conn.commit()
+        rid = cursor.lastrowid
+        conn.close()
+        return rid
+
+    def get_generation_feedback(self, function_type=None, strategy_version=None, limit=200):
+        conn = self.get_connection()
+        cursor = conn.cursor()
+        sql = 'SELECT * FROM generation_feedback WHERE 1=1'
+        params = []
+        if function_type:
+            sql += ' AND function_type = ?'
+            params.append(function_type)
+        if strategy_version:
+            sql += ' AND strategy_version = ?'
+            params.append(strategy_version)
+        sql += ' ORDER BY created_at DESC LIMIT ?'
+        params.append(max(1, int(limit or 200)))
+        cursor.execute(sql, tuple(params))
+        rows = cursor.fetchall()
+        conn.close()
+        return rows
+
+    def add_login_audit(self, username, account_type, account_id, success, event_type='login', reason='', ip='', user_agent=''):
+        conn = self.get_connection()
+        cursor = conn.cursor()
+        cursor.execute(
+            '''
+            INSERT INTO login_audits (username, account_type, account_id, success, event_type, reason, ip, user_agent)
+            VALUES (?, ?, ?, ?, ?, ?, ?, ?)
+            ''',
+            (
+                str(username or ''),
+                str(account_type or ''),
+                int(account_id or 0),
+                1 if success else 0,
+                str(event_type or 'login'),
+                str(reason or ''),
+                str(ip or ''),
+                str(user_agent or ''),
+            )
+        )
+        conn.commit()
+        conn.close()
+
+    def count_recent_failed_logins(self, seconds=300):
+        conn = self.get_connection()
+        cursor = conn.cursor()
+        cursor.execute(
+            '''
+            SELECT COUNT(1) AS cnt
+            FROM login_audits
+            WHERE success = 0
+              AND datetime(created_at) >= datetime('now', ?)
+            ''',
+            (f'-{max(1, int(seconds))} seconds',)
+        )
+        row = cursor.fetchone()
+        conn.close()
+        return int((row['cnt'] if row and 'cnt' in row.keys() else 0) or 0)
+
+    def get_security_overview(self, minutes=60):
+        conn = self.get_connection()
+        cursor = conn.cursor()
+        window = f'-{max(1, int(minutes))} minutes'
+        cursor.execute("SELECT COUNT(1) AS c FROM login_audits WHERE datetime(created_at) >= datetime('now', ?)", (window,))
+        login_total = int((cursor.fetchone()['c']) or 0)
+        cursor.execute("SELECT COUNT(1) AS c FROM login_audits WHERE success=0 AND datetime(created_at) >= datetime('now', ?)", (window,))
+        login_failed = int((cursor.fetchone()['c']) or 0)
+        cursor.execute("SELECT COUNT(1) AS c FROM recharge_audits WHERE datetime(created_at) >= datetime('now', ?)", (window,))
+        redeem_total = int((cursor.fetchone()['c']) or 0)
+        cursor.execute("SELECT COUNT(1) AS c FROM recharge_audits WHERE success=0 AND datetime(created_at) >= datetime('now', ?)", (window,))
+        redeem_failed = int((cursor.fetchone()['c']) or 0)
+        conn.close()
+        return {
+            'minutes': int(minutes),
+            'login_total': login_total,
+            'login_failed': login_failed,
+            'redeem_total': redeem_total,
+            'redeem_failed': redeem_failed,
+        }
+
+    def get_top_attack_ips(self, minutes=60, limit=10):
+        conn = self.get_connection()
+        cursor = conn.cursor()
+        window = f'-{max(1, int(minutes))} minutes'
+        cursor.execute(
+            '''
+            SELECT ip, COUNT(1) AS cnt
+            FROM (
+                SELECT ip, created_at, success FROM login_audits
+                UNION ALL
+                SELECT ip, created_at, success FROM recharge_audits
+            ) t
+            WHERE (ip IS NOT NULL AND ip != '')
+              AND success = 0
+              AND datetime(created_at) >= datetime('now', ?)
+            GROUP BY ip
+            ORDER BY cnt DESC
+            LIMIT ?
+            ''',
+            (window, max(1, int(limit or 10)))
+        )
+        rows = [dict(r) for r in cursor.fetchall()]
+        conn.close()
+        return rows
+
+    def get_recent_security_events(self, minutes=60, limit=100):
+        conn = self.get_connection()
+        cursor = conn.cursor()
+        window = f'-{max(1, int(minutes))} minutes'
+        cursor.execute(
+            '''
+            SELECT 'login' AS source, username AS principal, event_type, success, reason, ip, user_agent, created_at
+            FROM login_audits
+            WHERE datetime(created_at) >= datetime('now', ?)
+            UNION ALL
+            SELECT 'redeem' AS source, (account_type || ':' || account_id) AS principal, 'redeem' AS event_type, success, reason, ip, user_agent, created_at
+            FROM recharge_audits
+            WHERE datetime(created_at) >= datetime('now', ?)
+            ORDER BY created_at DESC
+            LIMIT ?
+            ''',
+            (window, window, max(1, int(limit or 100)))
+        )
+        rows = [dict(r) for r in cursor.fetchall()]
+        conn.close()
+        return rows
 
     # ──────────────────────────────────────────────────────────
     # 生产图库

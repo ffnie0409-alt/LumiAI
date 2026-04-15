@@ -1,0 +1,83 @@
+name: Build LumiAI for macOS
+
+on:
+  push:
+    tags:
+      - 'v*'
+  workflow_dispatch:
+
+jobs:
+  build-macos-arm64:
+    runs-on: macos-14  # M1 runner
+    steps:
+      - uses: actions/checkout@v4
+      
+      - name: Setup Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: '3.9'
+      
+      - name: Install dependencies
+        run: |
+          pip3 install pyinstaller numpy pillow
+      
+      - name: Build ARM64
+        run: |
+          python3 -m PyInstaller --onefile --windowed --name="Lumi AI" main.py
+      
+      - name: Upload ARM64 Artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: LumiAI-macOS-ARM64
+          path: dist/Lumi\ AI.app
+
+  build-macos-intel:
+    runs-on: macos-13  # Intel runner
+    steps:
+      - uses: actions/checkout@v4
+      
+      - name: Setup Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: '3.9'
+      
+      - name: Install dependencies
+        run: |
+          pip3 install pyinstaller numpy pillow
+      
+      - name: Build Intel
+        run: |
+          python3 -m PyInstaller --onefile --windowed --name="Lumi AI" main.py
+      
+      - name: Upload Intel Artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: LumiAI-macOS-Intel
+          path: dist/Lumi\ AI.app
+
+  create-dmg:
+    needs: [build-macos-arm64, build-macos-intel]
+    runs-on: macos-14
+    steps:
+      - name: Download ARM64
+        uses: actions/download-artifact@v4
+        with:
+          name: LumiAI-macOS-ARM64
+          path: artifacts/ARM64
+      
+      - name: Download Intel
+        uses: actions/download-artifact@v4
+        with:
+          name: LumiAI-macOS-Intel
+          path: artifacts/Intel
+      
+      - name: Create DMG
+        run: |
+          # 创建包含两个版本的 DMG
+          # ... DMG 创建脚本
+      
+      - name: Upload DMG
+        uses: actions/upload-artifact@v4
+        with:
+          name: LumiAI-macOS-Universal
+          path: artifacts/LumiAI-macOS.dmg

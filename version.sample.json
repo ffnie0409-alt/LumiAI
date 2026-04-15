@@ -1,6 +1,6 @@
 {
   "version": "1.0.1",
-  "download_url": "https://your-domain.com/downloads/tuxian-1.0.1.dmg",
+  "download_url": "https://luminous-ai.cn/downloads/v1.0.1/LumiAI-win.exe",
   "notes": "修复模特试穿保真与历史排序，优化加载动画主题色。",
   "force": false
 }

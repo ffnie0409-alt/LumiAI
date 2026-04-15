@@ -1,16 +1,19 @@
 import os
 import re
 import time
+import json
 import base64
 import uuid
 import requests
 from io import BytesIO
-from PIL import Image, ImageFilter, ImageStat, ImageChops
+from PIL import Image, ImageFilter, ImageStat, ImageChops, ImageOps
 import numpy as np
+from physics_2d import solve_fabric_physics, compile_physics_prompt, quick_physics_qc
 
 
 class AIModel:
     FLASH_IMAGE_URL = 'https://yunwu.ai/v1beta/models/gemini-3.1-flash-image-preview:generateContent'
+    PRO_IMAGE_URL = 'https://yunwu.ai/v1beta/models/gemini-3-pro-image-preview:generateContent'
     MATERIAL_PROFILES = {
         'woven_light': {'name': '梭织轻薄', 'drape': '高', 'stiffness': '低', 'thickness': '薄', 'stretch': '低', 'sheerness': '中'},
         'woven_mid': {'name': '梭织中等', 'drape': '中', 'stiffness': '中', 'thickness': '中', 'stretch': '低', 'sheerness': '低'},
@@ -32,6 +35,20 @@ class AIModel:
         self.last_lineart_qc = {'passed': True, 'reasons': [], 'stage': 'none'}
         self.last_print_qc = {'passed': True, 'reasons': [], 'stage': 'none'}
         self.last_tryon_qc = {'passed': True, 'reasons': [], 'stage': 'none'}
+        self.last_fabric_physics_qc = {'passed': True, 'reasons': [], 'stage': 'none'}
+
+        base_dir = os.path.dirname(os.path.abspath(__file__))
+        self.constraints_schema = self._load_json_file(os.path.join(base_dir, 'configs', 'constraints_schema.json'), default={})
+        self.fabric_profiles_ext = self._load_json_file(os.path.join(base_dir, 'configs', 'fabric_profiles.json'), default={})
+
+    def _load_json_file(self, path, default=None):
+        try:
+            if os.path.exists(path):
+                with open(path, 'r', encoding='utf-8') as f:
+                    return json.load(f)
+        except Exception as ex:
+            print(f'加载配置失败 {path}: {ex}')
+        return default if default is not None else {}
 
     def update_prompt_templates(self, prompt_templates=None):
         if isinstance(prompt_templates, dict):
@@ -57,22 +74,142 @@ class AIModel:
         return None
 
     def _resolve_material_profile(self, fabric_name, composition, weight):
+        # 优先使用用户输入的面料名称
+        user_input_name = str(fabric_name or '').strip()
+        if user_input_name and len(user_input_name) >= 2:
+            # 用户有明确输入，直接使用
+            return {
+                'name': user_input_name,
+                'key': 'user_input',
+                'gsm': self._parse_gsm(weight),
+                'source': 'user',
+                'drape': '中',
+                'stiffness': '中',
+                'thickness': '中',
+                'stretch': '低',
+                'sheerness': '低',
+                'confidence': 1.0,
+                'match_details': {'primary_match': 'user_input', 'score': 100, 'keywords_matched': [user_input_name]},
+            }
+        
         name = str(fabric_name or '').lower()
         comp = str(composition or '').lower()
+        text = f"{name} {comp}".strip()
         gsm = self._parse_gsm(weight)
 
+        # 解析混纺成分并计算加权参数
+        mixed_fiber_profile = self._calculate_mixed_fiber_properties(comp)
+        
+        # 先走扩展材质库（支持更多材质与GSM区间）
+        best_key = None
+        best_score = -1
+        best_keywords = []
+        best_confidence = 0.0
+        ext_profiles = self.fabric_profiles_ext if isinstance(self.fabric_profiles_ext, dict) else {}
+        
+        for k, cfg in ext_profiles.items():
+            if not isinstance(cfg, dict):
+                continue
+            
+            # 使用改进的关键词权重系统
+            score = 0
+            matched_keywords = []
+            total_keywords = len(cfg.get('keywords', []))
+            
+            for kw in cfg.get('keywords', []) or []:
+                kw_text = str(kw or '').lower().strip()
+                if kw_text and kw_text in text:
+                    # 基础权重
+                    keyword_weight = 3
+                    # 根据关键词重要性调整权重
+                    if any(high_kw in kw_text for high_kw in ['丝', 'silk', '雪纺', 'chiffon', '针织', 'knit', '牛仔', 'denim']):
+                        keyword_weight = 5
+                    elif any(medium_kw in kw_text for medium_kw in ['棉', 'cotton', '麻', 'linen', '涤纶', 'polyester']):
+                        keyword_weight = 4
+                    
+                    score += keyword_weight
+                    matched_keywords.append(kw_text)
+            
+            # GSM匹配加分
+            gmin = cfg.get('gsm_min')
+            gmax = cfg.get('gsm_max')
+            gsm_match_bonus = 0
+            if gsm is not None and isinstance(gmin, (int, float)) and isinstance(gmax, (int, float)) and gmin <= gsm <= gmax:
+                gsm_match_bonus = 2
+                matched_keywords.append(f'gsm_{gsm}')
+            
+            score += gsm_match_bonus
+            
+            # 计算综合评分和置信度
+            max_possible_score = (len(cfg.get('keywords', [])) * 5) + 2  # 最大可能得分
+            if max_possible_score > 0:
+                confidence = min(1.0, score / max_possible_score)  # 计算置信度
+            else:
+                confidence = 0.5  # 默认置信度
+            
+            # 如果当前匹配得分更高，或者得分相同但置信度更高，则更新最佳匹配
+            if score > best_score or (score == best_score and confidence > best_confidence):
+                best_score = score
+                best_key = k
+                best_keywords = matched_keywords
+                best_confidence = confidence
+
+        if best_key and best_score > 0:
+            cfg = ext_profiles.get(best_key, {}) or {}
+            drape_map = {'high': '高', 'mid_high': '中高', 'mid': '中', 'mid_low': '中低', 'low': '低'}
+            stiff_map = {'high': '高', 'mid_high': '中高', 'mid': '中', 'low': '低'}
+            thick_map = {'thick': '厚', 'mid': '中', 'thin': '薄'}
+            stretch_map = {'high': '高', 'mid': '中', 'low': '低'}
+            sheer_map = {'high': '高', 'mid': '中', 'low': '低'}
+
+            profile = {
+                'name': str(cfg.get('label') or best_key),
+                'drape': drape_map.get(str(cfg.get('drape', 'mid')).lower(), '中'),
+                'stiffness': stiff_map.get(str(cfg.get('stiffness', 'mid')).lower(), '中'),
+                'thickness': thick_map.get(str(cfg.get('thickness', 'mid')).lower(), '中'),
+                'stretch': stretch_map.get(str(cfg.get('stretch', 'low')).lower(), '低'),
+                'sheerness': sheer_map.get(str(cfg.get('sheerness', 'low')).lower(), '低'),
+            }
+            profile['key'] = best_key
+            profile['gsm'] = gsm
+            profile['gsm_range'] = f"{cfg.get('gsm_min', '?')}-{cfg.get('gsm_max', '?')}"
+            profile['source'] = 'ext'
+            
+            # 计算置信度 (0.0-1.0)
+            max_possible_score = 20  # 假设最大可能得分为20
+            confidence = min(1.0, best_score / max_possible_score)
+            profile['confidence'] = confidence
+            profile['match_details'] = {
+                'primary_match': best_key,
+                'score': best_score,
+                'keywords_matched': best_keywords,
+                'match_type': 'extended_db'
+            }
+            
+            # 如果检测到混纺成分，应用加权计算
+            if mixed_fiber_profile:
+                profile = self._apply_mixed_fiber_weights(profile, mixed_fiber_profile)
+            
+            return profile
+
+        # 回退到原有简化规则
         key = 'default'
+        matched_keywords = []
         if any(k in name or k in comp for k in ['牛仔', 'denim']):
             key = 'denim'
+            matched_keywords.extend(['牛仔', 'denim'])
         elif any(k in name or k in comp for k in ['雪纺', '薄纱', 'chiffon', 'organza']):
             key = 'chiffon'
+            matched_keywords.extend(['雪纺', 'chiffon'])
         elif any(k in name or k in comp for k in ['真丝', '丝', 'silk', 'satin']):
             key = 'silk'
+            matched_keywords.extend(['丝', 'silk'])
         elif any(k in name or k in comp for k in ['针织', 'knit', '毛衫', '罗纹']):
             if gsm is not None and gsm >= 240:
                 key = 'knit_mid'
             else:
                 key = 'knit_light'
+            matched_keywords.extend(['针织', 'knit'])
         else:
             if gsm is not None and gsm < 160:
                 key = 'woven_light'
@@ -80,11 +217,192 @@ class AIModel:
                 key = 'woven_heavy'
             else:
                 key = 'woven_mid'
+            # 根据GSM范围添加匹配关键词
+            if gsm is not None:
+                if gsm < 160:
+                    matched_keywords.append('轻薄')
+                elif gsm >= 260:
+                    matched_keywords.append('厚重')
+                else:
+                    matched_keywords.append('中等')
 
         profile = dict(self.MATERIAL_PROFILES.get(key, self.MATERIAL_PROFILES['default']))
         profile['key'] = key
         profile['gsm'] = gsm
+        profile['source'] = 'builtin'
+        
+        # 计算置信度
+        builtin_confidence = 0.7  # 内置规则匹配的基础置信度
+        if gsm is not None and matched_keywords:
+            builtin_confidence = 0.8  # 有GSM信息的匹配置信度更高
+        profile['confidence'] = builtin_confidence
+        profile['match_details'] = {
+            'primary_match': key,
+            'score': len(matched_keywords) * 3,  # 每个关键词3分
+            'keywords_matched': matched_keywords,
+            'match_type': 'builtin_rules'
+        }
+        
+        # 如果检测到混纺成分，应用加权计算
+        if mixed_fiber_profile:
+            profile = self._apply_mixed_fiber_weights(profile, mixed_fiber_profile)
+            # 混纺面料的置信度可能稍低，因为是计算得出的
+            profile['confidence'] = min(profile['confidence'], 0.85)
+            
         return profile
+
+    def _parse_composition(self, composition):
+        """解析面料成分，返回纤维类型及其百分比列表"""
+        if not composition:
+            return []
+        
+        # 匹配百分比数字和纤维类型
+        import re
+        pattern = r'(\d+(?:\.\d+)?)%?\s*([\u4e00-\u9fa5a-zA-Z/\s]+)'
+        matches = re.findall(pattern, composition.lower())
+        
+        fibers = []
+        for match in matches:
+            percentage = float(match[0])
+            fiber_name = match[1].strip()
+            
+            # 规范化纤维名称
+            fiber_type = self._normalize_fiber_type(fiber_name)
+            if fiber_type:
+                fibers.append({
+                    'type': fiber_type,
+                    'percentage': percentage,
+                    'name': fiber_name
+                })
+        
+        # 归一化百分比，使其总和为100
+        total_pct = sum(f['percentage'] for f in fibers)
+        if total_pct > 0 and total_pct != 100:
+            for fiber in fibers:
+                fiber['percentage'] = (fiber['percentage'] / total_pct) * 100
+        
+        return fibers
+
+    def _normalize_fiber_type(self, fiber_name):
+        """标准化纤维类型"""
+        fiber_name_lower = fiber_name.lower().strip()
+        
+        # 天然纤维
+        if any(n in fiber_name_lower for n in ['棉', 'cotton']):
+            return 'cotton'
+        elif any(n in fiber_name_lower for n in ['羊毛', 'wool', '羊绒', 'cashmere']):
+            return 'wool'
+        elif any(n in fiber_name_lower for n in ['丝', 'silk', '真丝']):
+            return 'silk'
+        elif any(n in fiber_name_lower for n in ['麻', 'linen', '亚麻']):
+            return 'linen'
+        
+        # 合成纤维
+        elif any(n in fiber_name_lower for n in ['涤纶', 'polyester', '聚酯纤维']):
+            return 'polyester'
+        elif any(n in fiber_name_lower for n in ['尼龙', 'nylon', '锦纶']):
+            return 'nylon'
+        elif any(n in fiber_name_lower for n in ['氨纶', 'spandex', '莱卡', 'elastane']):
+            return 'spandex'
+        elif any(n in fiber_name_lower for n in ['腈纶', 'acrylic']):
+            return 'acrylic'
+        elif any(n in fiber_name_lower for n in ['粘胶', 'viscose', '人造丝', 'rayon']):
+            return 'viscose'
+        
+        # 混纺通常指代
+        elif any(n in fiber_name_lower for n in ['混纺', 'blend']):
+            return 'blend'
+        
+        return None
+
+    def _get_fiber_properties(self, fiber_type):
+        """获取各种纤维的基本属性"""
+        properties = {
+            'cotton': {'drape': '中', 'stiffness': '低', 'thickness': '中', 'stretch': '低', 'sheerness': '低'},
+            'wool': {'drape': '中高', 'stiffness': '中', 'thickness': '中高', 'stretch': '低', 'sheerness': '低'},
+            'silk': {'drape': '高', 'stiffness': '低', 'thickness': '薄', 'stretch': '低', 'sheerness': '中'},
+            'linen': {'drape': '低', 'stiffness': '高', 'thickness': '中', 'stretch': '低', 'sheerness': '低'},
+            'polyester': {'drape': '中', 'stiffness': '中', 'thickness': '中', 'stretch': '低', 'sheerness': '低'},
+            'nylon': {'drape': '中', 'stiffness': '中低', 'thickness': '薄', 'stretch': '中', 'sheerness': '低'},
+            'spandex': {'drape': '中', 'stiffness': '低', 'thickness': '薄', 'stretch': '高', 'sheerness': '低'},
+            'acrylic': {'drape': '中', 'stiffness': '中', 'thickness': '中', 'stretch': '低', 'sheerness': '低'},
+            'viscose': {'drape': '高', 'stiffness': '低', 'thickness': '薄', 'stretch': '低', 'sheerness': '中'},
+        }
+        return properties.get(fiber_type, properties['polyester'])  # 默认使用聚酯纤维属性
+
+    def _calculate_mixed_fiber_properties(self, composition):
+        """计算混纺面料的加权属性"""
+        fibers = self._parse_composition(composition)
+        if not fibers:
+            return None
+        
+        # 如果只有一种纤维，不是混纺
+        if len(fibers) <= 1:
+            return None
+        
+        # 计算加权平均属性
+        total_weight = sum(f['percentage'] for f in fibers)
+        if total_weight <= 0:
+            return None
+        
+        # 初始化加权属性
+        weighted_props = {'drape': 0.0, 'stiffness': 0.0, 'thickness': 0.0, 'stretch': 0.0, 'sheerness': 0.0}
+        
+        # 获取每个纤维类型的属性值
+        for fiber in fibers:
+            fiber_pct = fiber['percentage'] / 100.0  # 转换为0-1之间的权重
+            fiber_props = self._get_fiber_properties(fiber['type'])
+            
+            # 对每种属性进行加权计算
+            for prop in weighted_props:
+                # 将中文属性转换为数值以便计算
+                numeric_value = self._chinese_property_to_numeric(fiber_props[prop])
+                weighted_props[prop] += numeric_value * fiber_pct
+        
+        # 将数值转换回中文属性
+        final_props = {}
+        for prop in weighted_props:
+            final_props[prop] = self._numeric_to_chinese_property(weighted_props[prop])
+        
+        return final_props
+
+    def _chinese_property_to_numeric(self, chinese_prop):
+        """将中文属性转换为数值"""
+        mapping = {
+            '低': 1, '中低': 2, '中': 3, '中高': 4, '高': 5,
+            '薄': 1, '中': 3, '厚': 5
+        }
+        return mapping.get(chinese_prop, 3)  # 默认返回中等值
+
+    def _numeric_to_chinese_property(self, numeric_value):
+        """将数值转换回中文属性"""
+        if numeric_value <= 1.5:
+            return '低'
+        elif numeric_value <= 2.5:
+            return '中低'
+        elif numeric_value <= 3.5:
+            return '中'
+        elif numeric_value <= 4.5:
+            return '中高'
+        else:
+            return '高'
+
+    def _apply_mixed_fiber_weights(self, base_profile, mixed_properties):
+        """将混纺计算出的属性应用到基础面料档案中"""
+        # 保留基础档案的名称和其他非物理属性
+        updated_profile = base_profile.copy()
+        
+        # 更新物理属性为混纺计算的结果
+        updated_profile['drape'] = mixed_properties['drape']
+        updated_profile['stiffness'] = mixed_properties['stiffness']
+        updated_profile['thickness'] = mixed_properties['thickness']
+        updated_profile['stretch'] = mixed_properties['stretch']
+        updated_profile['sheerness'] = mixed_properties['sheerness']
+        
+        # 标记这是混纺面料
+        updated_profile['is_blend'] = True
+        
+        return updated_profile
 
     def _compile_physics_constraints(self, profile, size_text=''):
         drape = profile.get('drape', '中')
@@ -93,7 +411,13 @@ class AIModel:
         stretch = profile.get('stretch', '低')
         sheerness = profile.get('sheerness', '低')
         gsm = profile.get('gsm')
-        gsm_text = f"{int(gsm)}gsm" if isinstance(gsm, (int, float)) else '未知克重'
+        gsm_range = str(profile.get('gsm_range') or '').strip()
+        if isinstance(gsm, (int, float)):
+            gsm_text = f"{int(gsm)}gsm"
+        elif gsm_range:
+            gsm_text = f"建议克重区间 {gsm_range}gsm"
+        else:
+            gsm_text = '未知克重'
 
         wrinkle_rule = '褶皱较少，折线偏硬，轮廓挺括' if stiffness == '高' else ('褶皱自然中等，轮廓保持稳定' if stiffness == '中' else '褶皱细密自然，轮廓更柔和贴体')
         drape_rule = '垂坠感强，边缘自然下垂' if drape == '高' else ('垂坠感中等，受版型影响明显' if drape == '中' else '垂坠感弱，整体更挺直')
@@ -105,6 +429,21 @@ class AIModel:
         if str(size_text or '').strip():
             size_rule = f'面料实拍尺寸为{size_text}，图案尺度必须按此物理尺寸映射，不得放大失真'
 
+        # 四层物理约束系统
+        gravity_constraint = '重力方向约束：所有褶皱和垂坠必须沿重力方向向下，禁止向上或无序褶皱。'
+        light_consistency_constraint = '光影一致性约束：统一光源方向，避免多光源或光源混乱导致的光影错误。'
+        material_authenticity_constraint = '材质真实性约束：禁止出现塑料感、纸片感、金属感等非纺织品材质错觉，必须呈现真实面料质感。'
+        ergonomics_constraint = '人体工学约束：禁止穿模、悬浮、反关节等不符合人体工程学的现象，确保服装贴合人体自然状态。'
+        
+        # P0-002 新增物理逻辑约束
+        gravity_direction_constraint = '重力方向：褶皱始终向下，禁止向上飘。'
+        light_consistency_uniform_constraint = '光影一致：光源统一从左上/右上，阴影方向一致。'
+        material_realism_constraint = '材质真实：禁止塑料感/纸片感/金属感。'
+        ergonomic_realism_constraint = '人体工学：禁止穿模、反关节、悬浮。'
+        
+        # P0 物理逻辑问题紧急修复 - 重力方向定义
+        gravity_rule = '褶皱方向必须始终向下，符合重力影响，禁止向上飘或水平方向。'
+
         return (
             f'物理面料画像：{profile.get("name", "常规面料")}，{gsm_text}。\n'
             f'- 垂坠规则：{drape_rule}。\n'
@@ -113,10 +452,81 @@ class AIModel:
             f'- 弹性规则：{stretch_rule}。\n'
             f'- 透感规则：{sheer_rule}。\n'
             f'- 尺度规则：{size_rule}。\n'
-            '- 必须符合真实服装工艺与物理表现，不得出现塑料感、纸片感、金属感。'
+            f'- {gravity_constraint}\n'
+            f'- {light_consistency_constraint}\n'
+            f'- {material_authenticity_constraint}\n'
+            f'- {ergonomics_constraint}\n'
+            f'- {gravity_direction_constraint}\n'
+            f'- {light_consistency_uniform_constraint}\n'
+            f'- {material_realism_constraint}\n'
+            f'- {ergonomic_realism_constraint}\n'
+            '- 必须符合真实服装工艺与物理表现，不得出现塑料感、纸片感、金属感。\n'
+            '- 若面料为重磅（如 >320gsm），必须呈现更强厚度感与更低飘逸度；若低克重（如 <120gsm），必须呈现更轻薄与更高动态飘逸。'
         )
 
-    def image_to_base64(self, image, max_side=1280, jpeg_quality=78):
+    def _compile_four_layer_constraints(self, fabric_info):
+        info = fabric_info or {}
+        silhouette = str(info.get('silhouette', '') or 'H').upper()
+        silhouette = silhouette if silhouette in ['H', 'A', 'X', 'COCOON'] else 'H'
+        style_gene = str(info.get('style_gene', '') or 'minimal_luxury')
+        body_pose = str(info.get('body_pose', '') or 'static')
+        garment_mode = str(info.get('garment_mode', '') or 'single')
+
+        structure_rules = {
+            'H': '直身不过分收腰，侧缝垂直，整体轮廓干净。',
+            'A': '上身适度贴合，下摆自然外扩，腰线清晰。',
+            'X': '肩腰差明确，腰部收束，比例强调女性曲线。',
+            'COCOON': '上/下收，中段适度鼓起，轮廓圆润但不臃肿。'
+        }
+
+        style_rules = {
+            'french_relaxed': '法式松弛风：低饱和、自然腰线、小领口、轻松不刻意。',
+            'minimal_luxury': '极简高级风：纯色或低噪纹理，线条利落，减少多余装饰。',
+            'neo_chinese': '新中式风：立领/斜襟/盘扣语汇可点到为止，材质强调棉麻或丝感。',
+            'elegant_premium': '贵气优雅风：收腰与柔和垂坠并重，光泽克制但有质感。'
+        }
+
+        body_line = (
+            f'人体层约束：姿态={body_pose}；禁止穿模、悬浮、反关节；'
+            '袖窿不得卡腋下，裙摆/下摆不得穿腿，肩线不得低于真实肩点。'
+        )
+        structure_line = (
+            f'结构层约束：廓形={silhouette}；{structure_rules.get(silhouette, structure_rules["H"])}；'
+            '门襟、省道、褶位、口袋位置需符合服装工艺与人体工学。'
+        )
+        physics_line = (
+            '物理层约束：根据面料参数控制垂坠、挺括、弹性、光泽、皱褶密度；'
+            '图案尺度必须依据客户填写的实拍物理尺寸映射，不得夸张放大。'
+        )
+        style_line = f'风格层约束：风格基因={style_gene}；{style_rules.get(style_gene, style_rules["minimal_luxury"])}'
+        mode_line = f'服装输入模式：{garment_mode}。若客户上传上下装，则两者款式与比例均不得改变，只允许面料替换。'
+
+        return '\n'.join([body_line, structure_line, physics_line, style_line, mode_line])
+
+    def _feature_constraint_bundle(self, feature_key, context=None):
+        cfg = {
+            'fabric_replace': {'human': True, 'structure': True, 'physics': True, 'style': True},
+            'virtual_tryon': {'human': True, 'structure': True, 'physics': True, 'style': True},
+            'style_remodel': {'human': True, 'structure': True, 'physics': True, 'style': False},
+            'print_replace': {'human': False, 'structure': True, 'physics': True, 'style': False},
+            'text_to_style': {'human': False, 'structure': True, 'physics': True, 'style': True},
+            'lineart': {'human': False, 'structure': True, 'physics': False, 'style': False},
+        }.get(feature_key, {'human': False, 'structure': False, 'physics': False, 'style': False})
+
+        ctx = context or {}
+        lines = []
+        if cfg.get('human'):
+            lines.append('人体层：姿态与重心需符合现实，禁止穿模、反关节与悬浮。')
+        if cfg.get('structure'):
+            lines.append('结构层：领口、袖窿、门襟、省道、口袋、下摆等结构需工艺合理。')
+        if cfg.get('physics'):
+            lines.append('物理层：垂坠、褶皱、光泽与厚薄需匹配面料参数和重力方向。')
+        if cfg.get('style'):
+            gene = str(ctx.get('style_gene', '') or 'minimal_luxury')
+            lines.append(f'风格层：保持同一风格基因({gene})，避免跨风格混搭。')
+        return '\n'.join(lines)
+
+    def image_to_base64(self, image, max_side=2560, jpeg_quality=95):
         if isinstance(image, str):
             img = Image.open(image)
         elif hasattr(image, 'getvalue'):
@@ -142,12 +552,19 @@ class AIModel:
             f.write(base64.b64decode(base64_data))
         return fp
 
-    def _mock_generate(self, num_images=1):
+
+    def _enforce_output_resolution(self, image_path, quality='2k', aspect_ratio='9:16'):
+        """直接返回原图，信任 API 输出质量"""
+        return image_path  # 跳过处理，保留 API 原图细节
+
+    def _mock_generate(self, num_images=1, quality='2k'):
         os.makedirs('generated_images', exist_ok=True)
         out = []
+        q = str(quality or '2k').lower()
+        size = 4096 if q == '4k' else 2048
         for _ in range(max(1, int(num_images))):
             fp = os.path.join('generated_images', f"mock_{uuid.uuid4()}.png")
-            Image.new('RGB', (1024, 1024), (245, 245, 247)).save(fp, 'PNG')
+            Image.new('RGB', (size, size), (245, 245, 247)).save(fp, 'PNG')
             out.append(fp)
         return out
 
@@ -272,13 +689,16 @@ class AIModel:
 
         yunwu_key = self.yunwu_api_key or self.api_key
         if not yunwu_key:
-            return self._mock_generate(num_images)
+            return self._mock_generate(num_images, quality=quality)
 
         quality_key = str(quality or '2k').lower()
-        url = self.FLASH_IMAGE_URL
-        request_timeout = (45, 600) if quality_key == '4k' else (30, 300)
-        retry_sleep_base = 3.0 if quality_key == '4k' else 1.5
-        final_image_size = image_size or ('4K' if quality_key == '4k' else '2K')
+        is_4k = quality_key == '4k'
+        # 2K 用 flash；4K 用指定 pro URL
+        url = self.PRO_IMAGE_URL if is_4k else self.FLASH_IMAGE_URL
+        request_timeout = (45, 600) if is_4k else (30, 300)
+        retry_sleep_base = 3.0 if is_4k else 1.5
+        # 拉开 2K / 4K 请求尺寸差异，避免体感一致
+        final_image_size = '2160x3840' if is_4k else (image_size or '720x1280')
         headers = {
             'Content-Type': 'application/json',
             'Authorization': f'Bearer {yunwu_key}'
@@ -309,7 +729,7 @@ class AIModel:
                         continue
                     if resp.status_code >= 400:
                         print(f'云雾失败 body={resp.text[:500]}')
-                        return all_paths if all_paths else self._mock_generate(num_images)
+                        return all_paths if all_paths else self._mock_generate(num_images, quality=quality_key)
 
                     result = resp.json()
                     current_paths = []
@@ -320,12 +740,16 @@ class AIModel:
                                 current_paths.append(self.save_base64_image(inline['data']))
 
                     if current_paths:
+                        current_paths = [
+                            self._enforce_output_resolution(p, quality=quality_key, aspect_ratio=aspect_ratio)
+                            for p in current_paths
+                        ]
                         all_paths.extend(current_paths)
                         request_ok = True
                         break
 
                     print('云雾未返回图片数据，改用占位图补齐当前结果')
-                    all_paths.extend(self._mock_generate(1))
+                    all_paths.extend(self._mock_generate(1, quality=quality_key))
                     request_ok = True
                     break
                 except requests.exceptions.Timeout as e:
@@ -340,9 +764,9 @@ class AIModel:
                         continue
 
             if not request_ok:
-                return all_paths if all_paths else self._mock_generate(num_images)
+                return all_paths if all_paths else self._mock_generate(num_images, quality=quality_key)
 
-        return all_paths if all_paths else self._mock_generate(num_images)
+        return all_paths if all_paths else self._mock_generate(num_images, quality=quality_key)
 
     def text_to_image(self, prompt, num_images=1, series_mode=False, series_theme='', lock_items=None, quality='2k'):
         extra = []
@@ -353,8 +777,44 @@ class AIModel:
         final_prompt = str(prompt)
         if extra:
             final_prompt += '\n' + '\n'.join(extra)
-        final_prompt += '\n输出要求：服装商业效果图，9:16 竖版构图。'
-        return self._call_flash([{'text': final_prompt}], num_images, quality=quality, aspect_ratio='9:16')
+        final_prompt += '\n' + self._feature_constraint_bundle('text_to_style', {'style_gene': 'minimal_luxury'})
+        final_prompt += (
+            '\n输出要求：16:9 横版单图，必须在同一张图中同时展示服装正面、侧面、背面三视图。'
+            '三视图需要同款同材质同配色，结构一致；背景简洁统一，版面清晰可用于评审。'
+        )
+        return self._call_flash([{'text': final_prompt}], num_images, quality=quality, aspect_ratio='16:9')
+
+    def lineart_to_style(self, lineart_image, color_mode='auto', palette='minimal_luxury', main_color='', sub_color='', accent_color='', num_images=1, quality='2k'):
+        style_rule = self._feature_constraint_bundle('text_to_style', {'style_gene': palette})
+        color_mode = str(color_mode or 'auto')
+        palette = str(palette or 'minimal_luxury')
+
+        if color_mode == 'bw':
+            color_line = '配色模式：保持黑白。只允许黑/白/灰层次，不允许彩色渗入。'
+        elif color_mode == 'single':
+            color_line = f'配色模式：单色上色。主色={main_color or "#6750A4"}，其余区域做明暗同色系变化。'
+        elif color_mode == 'custom':
+            color_line = (
+                f'配色模式：高级配色。主色={main_color or "#6750A4"}，'
+                f'辅色={sub_color or "#A78BFA"}，点缀色={accent_color or "#F59E0B"}。'
+            )
+        else:
+            color_line = '配色模式：自动配色（推荐），依据版型与风格基因自动生成高级配色。'
+
+        prompt = (
+            '请把输入的服装线稿转换为高质感款式图。\n'
+            '硬约束：严格保持线稿结构，不得改动领口、袖型、分割线、门襟和衣长比例。\n'
+            + style_rule + '\n'
+            + color_line + '\n'
+            '材质表现需真实：阴影层次干净、褶皱方向符合重力、避免塑料感。\n'
+            '画面要求：商业美感、统一调性、背景简洁、9:16竖版。'
+        )
+
+        parts = [
+            {'inlineData': {'mimeType': 'image/jpeg', 'data': self.image_to_base64(lineart_image, 1200, 80)}},
+            {'text': prompt},
+        ]
+        return self._call_flash(parts, num_images, quality=quality, aspect_ratio='9:16')
 
     def style_remodel(self, style_image, edit_instruction, num_images=1, quality='2k', mask_path=None):
         instruction = str(edit_instruction or '').strip()
@@ -378,6 +838,12 @@ class AIModel:
         else:
             mode_line = '本次为自动改款：尽量只改指令指定部位。'
 
+        feature_rules = self._feature_constraint_bundle('style_remodel')
+        lighting_constraint = '光影约束：保持统一光源方向，避免多光源或光源混乱导致的光影错误，确保光影一致性。'
+        
+        # 添加光影方向约束
+        lighting_direction_constraint = '光影方向约束：光源统一从左上角或右上角照射，确保所有阴影方向一致，禁止多光源造成的光影混乱。'
+        
         prompt = (
             '你将进行服装款改款任务。\n'
             '用户会提供一张款式图和一条改款指令。\n'
@@ -388,8 +854,12 @@ class AIModel:
             '2. 保持人物、姿态、面料质感、光影、背景、镜头构图不变。\n'
             '3. 修改结果必须符合真实服装结构、版型逻辑与工艺可生产性。\n'
             '4. 缝位、领口、袖窿、门襟、下摆等连接关系必须合理。\n'
+            + feature_rules + '\n'
             + physics_rules + '\n'
+            + lighting_constraint + '\n'
+            + lighting_direction_constraint + '\n'
             '输出要求：9:16 竖版服装商业效果图。'
+            '硬约束：褶皱方向必须向下，符合重力逻辑，不得向上飘或反向。'
         )
 
         parts = [
@@ -420,8 +890,13 @@ class AIModel:
         color_rule = '面料颜色必须严格与面料上传图一致，不允许自动偏色。' if lock_color else '尽量保持与面料上传图接近的颜色。'
         profile = self._resolve_material_profile(fabric_name, composition, weight)
         physics_rules = self._compile_physics_constraints(profile, size)
+        four_layer_rules = self._compile_four_layer_constraints(info)
+        physics_state = solve_fabric_physics(info, profile)
+        physics_2d_rules = compile_physics_prompt(physics_state)
+        self.last_fabric_physics_qc = quick_physics_qc(physics_state)
         print(f"面料画像 key={profile.get('key')} gsm={profile.get('gsm')} name={profile.get('name')}")
 
+        feature_rules = self._feature_constraint_bundle('fabric_replace', info)
         prompt = (
             '请把款式图中的指定服装区域替换为上传面料，并保持真实可生产效果。\n'
             '输出要求：9:16竖版服装图。\n'
@@ -432,11 +907,15 @@ class AIModel:
             f'面料门幅：{width}\n'
             f'面料实拍尺寸：{size}\n'
             f'{color_rule}\n'
+            + feature_rules + '\n'
+            + four_layer_rules + '\n'
             + physics_rules + '\n'
-            '如果面料图是小样（例如 20cm×20cm），必须按小样物理尺度理解图案密度，保持小花/小纹理比例，'
-            '不要误生成成 1m×1m 大花。\n'
+            + physics_2d_rules + '\n'
+            '如果面料图是小样（例如 2cm×5cm / 20cm×20cm），必须按小样物理尺度理解图案密度，保持小花/小纹理比例，'
+            '不要误生成成超大花。\n'
             '图案比例优先遵循面料图真实纹样密度；在服装上呈现时保持自然重复与连续，不放大到失真。\n'
             '保持人物、姿势、光影、背景与构图不变，只替换面料。'
+            '硬约束：褶皱方向必须向下，符合重力逻辑，不得向上飘或反向。'
         )
 
         parts = [
@@ -445,6 +924,88 @@ class AIModel:
             {'text': prompt},
         ]
         return self._call_flash(parts, num_images, quality=quality, aspect_ratio='9:16')
+
+    def fabric_to_style_generate(self, fabric_image, fabric_info, num_images=1, quality='2k'):
+        info = fabric_info or {}
+        fabric_desc = str(info.get('fabric_desc', '') or '').strip()
+        composition = str(info.get('composition', '') or '').strip()
+        weight = str(info.get('weight', '') or '').strip()
+        shot_size = str(info.get('shot_size', '') or '').strip()
+        user_style_desc = str(info.get('user_style_desc', '') or '').strip()
+        silhouette_pref = str(info.get('silhouette_pref', '自动') or '自动').strip()
+        season_pref = str(info.get('season_pref', '自动') or '自动').strip()
+        audience_pref = str(info.get('audience_pref', '自动') or '自动').strip()
+        scene_pref = str(info.get('scene_pref', '自动') or '自动').strip()
+        white_bg_only = bool(info.get('white_bg_only', False))
+        full_body_model = bool(info.get('full_body_model', True))
+
+        profile = self._resolve_material_profile(fabric_desc, composition, weight)
+        physics_rules = self._compile_physics_constraints(profile, shot_size)
+        feature_rules = self._feature_constraint_bundle('text_to_style', {'style_gene': 'minimal_luxury'})
+
+        pref_clauses = []
+        if silhouette_pref and silhouette_pref != '自动':
+            pref_clauses.append(f'版型偏好：{silhouette_pref}')
+        if season_pref and season_pref != '自动':
+            pref_clauses.append(f'季节：{season_pref}')
+        if audience_pref and audience_pref != '自动':
+            pref_clauses.append(f'目标人群：{audience_pref}')
+        if scene_pref and scene_pref != '自动':
+            pref_clauses.append(f'场景：{scene_pref}')
+        pref_text = '；'.join(pref_clauses) if pref_clauses else '无明确偏好（自动）'
+
+        if user_style_desc:
+            style_rule = (
+                f'用户指定风格/款式/季节：{user_style_desc}。'
+                f'辅助偏好：{pref_text}。'
+                '请严格按用户描述生成，并与面料特性匹配。'
+            )
+        else:
+            style_rule = (
+                '用户未提供具体风格。请基于2026市场流行趋势与爆款版型进行可控随机生成1套可售卖设计。'
+                f'若存在辅助偏好，请优先遵循：{pref_text}。'
+                '风格可在通勤简约、法式优雅、轻运动休闲、新中式轻奢中自适应选择。'
+            )
+
+        bg_rule = '背景要求：纯白棚拍背景（白无影），禁止复杂场景与道具。' if white_bg_only else '背景要求：简洁干净，可为极简摄影棚或轻场景。'
+        body_rule = '模特构图：必须全身完整入镜（含头部与鞋部），服装上下装比例完整可见。' if full_body_model else '模特构图：可输出半身或三分之二身，重点展示服装细节与面料表现。'
+        ecommerce_stability_rule = ''
+        if scene_pref == '电商主图' and white_bg_only:
+            ecommerce_stability_rule = (
+                '电商主图增强约束：采用正向或微侧标准站姿，不做夸张动作；'
+                '服装主体完整居中，避免裁切关键部位（领口、袖口、门襟、下摆）；'
+                '保证主图可直接用于上架展示。\n'
+            )
+
+        prompt = (
+            '你是服装设计与商业视觉专家。请仅根据输入面料图生成服装款式图（不需要保留原人物）。\n'
+            '输出要求：16:9横版、三位一体（正面+侧面+背面）同图展示、写真级写实风格、商业高清细节。\n'
+            f'面料描述：{fabric_desc or "未提供"}\n'
+            f'面料成分：{composition or "未提供"}\n'
+            f'面料克重：{weight or "未提供"}\n'
+            f'面料实拍尺寸：{shot_size or "未提供"}\n'
+            f'{bg_rule}\n'
+            f'{body_rule}\n'
+            + ecommerce_stability_rule
+            + style_rule + '\n'
+            + feature_rules + '\n'
+            + physics_rules + '\n'
+            '硬约束：\n'
+            '1) 单张图中必须同时包含三视图：正面、侧面、背面；三者服装款式、颜色、面料纹理完全一致。\n'
+            '2) 三视图必须完整可见，不得缺失头肩或下摆关键结构，构图清晰均衡。\n'
+            '3) 服装结构必须真实可生产，领口/袖窿/门襟/下摆/省道合理。\n'
+            '4) 面料纹理比例必须符合实拍尺寸，不得放大失真。\n'
+            '5) 画面需为写真级摄影棚质感，细节清晰，避免插画感与塑料感。\n'
+            '6) 若为秋冬厚料，体现更强厚度与挺括；若为轻薄春夏料，体现更柔和垂坠。\n'
+            '7) 禁止文字、水印、logo与多余装饰。'
+            '硬约束：褶皱方向必须向下，符合重力逻辑，不得向上飘或反向。'
+        )
+
+        parts = [
+            {'inlineData': {'mimeType': 'image/jpeg', 'data': self.image_to_base64(fabric_image, 1300, 80)}},
+            {'text': prompt},
+        ]
+        return self._call_flash(parts, num_images=max(1, int(num_images or 1)), quality=quality, aspect_ratio='16:9')
 
     def _print_replace_quality_check(self, source_image_path, output_image_path):
         reasons = []
@@ -489,16 +1050,54 @@ class AIModel:
         except Exception as e:
             return False, [f'质检异常: {e}']
 
+    def _analyze_pattern_scale(self, print_image_path):
+        """AI自动识别图案尺度"""
+        try:
+            with Image.open(print_image_path) as img:
+                # 获取图像尺寸
+                width, height = img.size
+                
+                # 转换为灰度图进行简单分析
+                gray = img.convert('L')
+                
+                # 计算基本的图案密度
+                # 这里是一个简化的分析，实际应用中可以使用更复杂的图像分析算法
+                # 计算图像的像素统计信息来估算图案大小
+                hist = gray.histogram()
+                
+                # 简单判断是否为小花/大花图案
+                # 这里使用简单的启发式方法
+                contrast = ImageStat.Stat(gray).variance[0]
+                
+                # 估算图案大小
+                if width <= 50 or height <= 50:
+                    return "小样面料（5cm×5cm或更小），图案密集度高，单个图案元素约1-2cm"
+                elif width <= 100 or height <= 100:
+                    return "小样面料（10cm×10cm左右），图案密度中等，单个图案元素约2-4cm"
+                else:
+                    return f"面料实拍尺寸为{width}×{height}像素，需根据实际物理尺寸确定图案尺度。若为{width/10:.0f}cm×{height/10:.0f}cm实拍，则单个图案元素约2-5cm"
+        except Exception as e:
+            print(f"图案尺度分析失败: {e}")
+            return "无法自动分析图案尺度，请手动提供尺寸信息"
+
     def print_replace(self, style_image, print_image, print_size, num_images=1, quality='2k', material_info=None):
         info = material_info or {}
         base_name = str(info.get('name', '') or '')
         base_composition = str(info.get('composition', '') or '')
         base_weight = str(info.get('weight', '') or '')
 
+        # AI自动识别图案尺度
+        if not print_size or print_size.strip() == '' or print_size.strip() == '未知':
+            auto_pattern_scale = self._analyze_pattern_scale(print_image)
+            print(f"AI自动识别图案尺度: {auto_pattern_scale}")
+            # 使用AI识别结果作为打印尺寸信息
+            print_size = auto_pattern_scale
+
         profile = self._resolve_material_profile(base_name, base_composition, base_weight)
         physics_rules = self._compile_physics_constraints(profile, print_size)
         print(f"印花底布画像 key={profile.get('key')} gsm={profile.get('gsm')} name={profile.get('name')}")
 
+        feature_rules = self._feature_constraint_bundle('print_replace')
         prompt = (
             '请替换服装上的印花，不改变服装版型与材质真实感。\n'
             f'印花实际尺寸：{print_size}。\n'
@@ -506,9 +1105,11 @@ class AIModel:
             f'底布参考名称：{base_name or "未提供"}。\n'
             f'底布参考成分：{base_composition or "未提供"}。\n'
             f'底布参考克重：{base_weight or "未提供"}。\n'
+            + feature_rules + '\n'
             + physics_rules + '\n'
             '必须保持印花尺度与密度符合实际尺寸，不得放大或缩小失真。\n'
             '只替换印花图案，不改变原有服装结构、光影、褶皱方向与材质质感。'
+            '硬约束：褶皱方向必须向下，符合重力逻辑，不得向上飘或反向。'
         )
         parts = [
             {'inlineData': {'mimeType': 'image/jpeg', 'data': self.image_to_base64(style_image, 1200, 76)}},
@@ -776,6 +1377,7 @@ class AIModel:
             f'姿势模板：{pose_text}\n'
             f'场景与搭配要求：{scene_text}\n'
             '输出要求：写实商业效果图，9:16竖版，高清细节。'
+            '硬约束：褶皱方向必须向下，符合重力逻辑，不得向上飘或反向。'
         )
         return prompt
 
@@ -845,6 +1447,7 @@ class AIModel:
                 '4. 如无用户描述，自动按服装风格生成合理姿势、搭配和背景。\n'
                 f'场景与搭配要求：{custom_text or "根据服装风格自动搭配：包包与配饰简洁高级，姿势自然，背景环境与服装风格一致，光线与阴影方向统一。"}\n'
                 '输出要求：写实商业效果图，9:16竖版。'
+            '硬约束：褶皱方向必须向下，符合重力逻辑，不得向上飘或反向。'
             )
             fb_parts = [
                 {'inlineData': {'mimeType': 'image/jpeg', 'data': self.image_to_base64(style_image, style_max_side, 82)}},

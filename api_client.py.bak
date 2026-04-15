@@ -1,0 +1,132 @@
+import os
+import uuid
+import requests
+
+
+class APIClient:
+    def __init__(self, base_url=None):
+        self.base_url = (base_url or os.getenv('LUMI_API_BASE_URL') or 'https://luminous-ai.cn/api').rstrip('/')
+        self.token = None
+        self.last_status_code = 200
+
+    def set_token(self, token):
+        self.token = token
+
+    def _headers(self):
+        h = {'Content-Type': 'application/json'}
+        if self.token:
+            h['Authorization'] = f'Bearer {self.token}'
+        return h
+
+    def login_password(self, username, password):
+        r = requests.post(
+            f'{self.base_url}/auth/login/password',
+            json={'username': username, 'password': password},
+            headers=self._headers(),
+            timeout=12
+        )
+        self.last_status_code = int(r.status_code)
+        if r.status_code >= 400:
+            try:
+                return False, r.json().get('detail', '登录失败')
+            except Exception:
+                return False, '登录失败'
+
+        payload = r.json()
+
+        # 兼容两种返回结构：
+        # 1) 直接业务结构: {"token": "...", "type": "user", "data": {...}, ...}
+        # 2) 包装结构: {"success": true, "data": {...业务结构...}}
+        data = payload.get('data') if isinstance(payload, dict) else None
+
+        merged_payload = payload if isinstance(payload, dict) else {}
+        if isinstance(data, dict) and any(k in data for k in ('type', 'token', 'is_admin')):
+            # 若 data 本身就是业务结构（含 type/token 等），上浮为统一结构
+            merged_payload = data
+
+        token = None
+        if isinstance(merged_payload, dict):
+            token = merged_payload.get('token')
+        if not token and isinstance(data, dict):
+            token = data.get('token')
+        if token:
+            self.set_token(token)
+
+        return True, merged_payload
+
+    def redeem_card(self, card_code):
+        r = requests.post(
+            f'{self.base_url}/recharge/redeem',
+            json={'card_code': card_code},
+            headers=self._headers(),
+            timeout=12
+        )
+        self.last_status_code = int(r.status_code)
+        if r.status_code >= 400:
+            try:
+                return False, r.json().get('detail', '充值失败')
+            except Exception:
+                return False, '充值失败'
+        return True, r.json()
+
+    def get_me(self):
+        r = requests.get(
+            f'{self.base_url}/auth/me',
+            headers=self._headers(),
+            timeout=12
+        )
+        self.last_status_code = int(r.status_code)
+        if r.status_code == 401:
+            self.token = None
+        if r.status_code >= 400:
+            try:
+                return False, r.json().get('detail', '获取用户信息失败')
+            except Exception:
+                return False, '获取用户信息失败'
+        return True, r.json()
+
+    def get_my_transactions(self, limit=50):
+        r = requests.get(
+            f'{self.base_url}/transactions/my',
+            params={'limit': int(limit)},
+            headers=self._headers(),
+            timeout=12
+        )
+        self.last_status_code = int(r.status_code)
+        if r.status_code >= 400:
+            try:
+                return False, r.json().get('detail', '获取交易记录失败')
+            except Exception:
+                return False, '获取交易记录失败'
+        return True, r.json()
+
+    def billing_precharge(self, scene, amount):
+        request_id = str(uuid.uuid4())
+        r = requests.post(
+            f'{self.base_url}/billing/precharge',
+            json={'scene': scene, 'amount': float(amount), 'request_id': request_id},
+            headers=self._headers(),
+            timeout=12
+        )
+        self.last_status_code = int(r.status_code)
+        if r.status_code >= 400:
+            try:
+                return False, r.json().get('detail', '预扣费失败')
+            except Exception:
+                return False, '预扣费失败'
+        return True, r.json()
+
+    def billing_finalize(self, billing_id, success=True, reason=''):
+        r = requests.post(
+            f'{self.base_url}/billing/finalize',
+            json={'billing_id': int(billing_id), 'success': bool(success), 'reason': reason},
+            headers=self._headers(),
+            timeout=12
+        )
+        self.last_status_code = int(r.status_code)
+        if r.status_code >= 400:
+            try:
+                return False, r.json().get('detail', '结算失败')
+            except Exception:
+                return False, '结算失败'
+        return True, r.json()

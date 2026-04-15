@@ -1,0 +1,30 @@
+{
+  "body_constraints": {
+    "required": ["pose_type", "view_consistency", "anti_interpenetration"],
+    "fields": {
+      "pose_type": ["static", "walking", "turning", "dynamic"],
+      "view_consistency": ["front", "side", "back"],
+      "anti_interpenetration": [true, false],
+      "gravity_direction": "downward"
+    }
+  },
+  "garment_structure": {
+    "required": ["silhouette", "neckline", "sleeve", "length", "construction_points"],
+    "fields": {
+      "silhouette": ["H", "A", "X", "cocoon"],
+      "construction_points": ["armhole", "waist_dart", "shoulder_line", "placket", "slit_height", "pocket_position"]
+    }
+  },
+  "fabric_physics": {
+    "required": ["drape", "stiffness", "elasticity", "luster", "wrinkle_density", "roughness", "motif_scale"],
+    "fields": {
+      "motif_scale": "must_follow_uploaded_physical_size"
+    }
+  },
+  "style_genes": {
+    "required": ["style_id", "allowed_elements", "forbidden_elements", "palette"],
+    "fields": {
+      "style_id": ["french_relaxed", "minimal_luxury", "neo_chinese", "elegant_premium"]
+    }
+  }
+}

@@ -1,0 +1,184 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>LumiAI - 下载</title>
+    <style>
+        * { margin: 0; padding: 0; box-sizing: border-box; }
+        body {
+            font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif;
+            background: linear-gradient(135deg, #667eea 0%, #764ba2 100%);
+            min-height: 100vh;
+            display: flex;
+            align-items: center;
+            justify-content: center;
+            padding: 20px;
+        }
+        .container {
+            background: white;
+            border-radius: 20px;
+            padding: 40px;
+            max-width: 600px;
+            width: 100%;
+            box-shadow: 0 20px 60px rgba(0,0,0,0.3);
+        }
+        h1 {
+            color: #333;
+            margin-bottom: 10px;
+            font-size: 2.5rem;
+        }
+        .subtitle {
+            color: #666;
+            margin-bottom: 30px;
+            font-size: 1.1rem;
+        }
+        .detection {
+            background: #f0f0f0;
+            padding: 20px;
+            border-radius: 10px;
+            margin-bottom: 30px;
+            text-align: center;
+        }
+        .detection h2 {
+            color: #333;
+            font-size: 1.2rem;
+            margin-bottom: 10px;
+        }
+        .detection p {
+            color: #666;
+            margin-bottom: 15px;
+        }
+        .arch-info {
+            display: inline-block;
+            background: #667eea;
+            color: white;
+            padding: 8px 16px;
+            border-radius: 20px;
+            font-weight: 600;
+        }
+        .download-btn {
+            display: block;
+            background: #667eea;
+            color: white;
+            text-decoration: none;
+            padding: 15px 30px;
+            border-radius: 10px;
+            margin-bottom: 15px;
+            transition: all 0.3s;
+            text-align: center;
+            font-weight: 600;
+        }
+        .download-btn:hover {
+            background: #5568d3;
+            transform: translateY(-2px);
+            box-shadow: 0 10px 20px rgba(102,126,234,0.3);
+        }
+        .download-btn.recommended {
+            background: #10b981;
+            position: relative;
+        }
+        .download-btn.recommended::after {
+            content: '推荐';
+            position: absolute;
+            top: -10px;
+            right: 20px;
+            background: #f59e0b;
+            color: white;
+            padding: 4px 12px;
+            border-radius: 10px;
+            font-size: 0.8rem;
+        }
+        .download-btn.recommended:hover {
+            background: #059669;
+        }
+        .system-req {
+            margin-top: 30px;
+            padding-top: 20px;
+            border-top: 1px solid #e0e0e0;
+            color: #666;
+            font-size: 0.9rem;
+        }
+        .system-req h3 {
+            color: #333;
+            margin-bottom: 10px;
+            font-size: 1rem;
+        }
+        .system-req ul {
+            list-style: none;
+            padding-left: 20px;
+        }
+        .system-req li::before {
+            content: '✓ ';
+            color: #10b981;
+            font-weight: bold;
+        }
+    </style>
+</head>
+<body>
+    <div class="container">
+        <h1>🚀 LumiAI 下载</h1>
+        <p class="subtitle">选择适合你的 Mac 版本</p>
+        
+        <div class="detection">
+            <h2>🔍 正在检测你的 Mac...</h2>
+            <p>你的 Mac 架构：<span class="arch-info" id="arch">检测中...</span></p>
+        </div>
+        
+        <a href="Lumi AI-ARM64.app.zip" class="download-btn recommended" id="arm-btn">
+            🍎 Apple Silicon 版本 (M1/M2/M3)
+        </a>
+        
+        <a href="Lumi AI-Intel.app.zip" class="download-btn" id="intel-btn">
+            💻 Intel Mac 版本 (2019 及更早)
+        </a>
+        
+        <div class="system-req">
+            <h3>系统要求</h3>
+            <ul>
+                <li>macOS 10.15 (Catalina) 或更高版本</li>
+                <li>Apple Silicon: M1, M2, M3 芯片</li>
+                <li>Intel: 2019 年及以后的 Intel Mac</li>
+            </ul>
+        </div>
+    </div>
+    
+    <script>
+        // 检测 Mac 架构
+        const arch = navigator.userAgent.includes('Mac') ? 
+                    (navigator.userAgentData?.platformVersion?.includes('ARM') ? 'ARM64' : 'Unknown') : 
+                    'Unknown';
+        
+        // 更准确的检测方法
+        fetch('/api/arch')
+            .then(r => r.json())
+            .then(data => updateUI(data.arch))
+            .catch(() => {
+                // 备用检测
+                const isAppleSilicon = /Macintosh;.*Apple Silicon/.test(navigator.userAgent) ||
+                                      /Macintosh;.*arm64/.test(navigator.userAgent);
+                updateUI(isAppleSilicon ? 'ARM64' : 'x86_64');
+            });
+        
+        function updateUI(arch) {
+            const archEl = document.getElementById('arch');
+            const armBtn = document.getElementById('arm-btn');
+            const intelBtn = document.getElementById('intel-btn');
+            
+            archEl.textContent = arch;
+            
+            if (arch === 'ARM64') {
+                armBtn.classList.add('recommended');
+                armBtn.innerHTML = '✅ 点击下载 Apple Silicon 版本 (M1/M2/M3)';
+                intelBtn.classList.remove('recommended');
+                intelBtn.innerHTML = '💻 Intel Mac 版本 (2019 及更早)';
+            } else if (arch === 'x86_64') {
+                intelBtn.classList.add('recommended');
+                intelBtn.innerHTML = '✅ 点击下载 Intel Mac 版本';
+                armBtn.classList.remove('recommended');
+                armBtn.innerHTML = '🍎 Apple Silicon 版本 (M1/M2/M3)';
+            }
+        }
+    </script>
+</body>
+</html>

@@ -1,0 +1,382 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Lumi AI - 服装设计智能体</title>
+  <meta name="description" content="Lumi AI：面向服装行业的智能设计平台，支持面料替换、印花替换、文本生款式图、线稿转换与试穿。" />
+  <style>
+    :root {
+      --bg: #0f0a1f;
+      --card: rgba(255, 255, 255, 0.06);
+      --line: rgba(255, 255, 255, 0.12);
+      --text: #f8f7ff;
+      --muted: #c7c2e4;
+      --brand: #9d84ff;
+      --brand-2: #6f52dd;
+      --max: 1120px;
+    }
+
+    * { box-sizing: border-box; }
+    body {
+      margin: 0;
+      font-family: -apple-system, BlinkMacSystemFont, "SF Pro Text", "PingFang SC", "Microsoft YaHei", sans-serif;
+      background:
+        radial-gradient(1000px 500px at 20% -10%, rgba(157,132,255,0.28), transparent 55%),
+        radial-gradient(800px 400px at 100% 0%, rgba(111,82,221,0.2), transparent 50%),
+        var(--bg);
+      color: var(--text);
+    }
+
+    .wrap { max-width: var(--max); margin: 0 auto; padding: 0 20px; }
+
+    header {
+      position: sticky; top: 0; z-index: 10;
+      backdrop-filter: blur(12px);
+      background: rgba(15, 10, 31, 0.72);
+      border-bottom: 1px solid var(--line);
+    }
+
+    .nav {
+      height: 72px;
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 12px;
+    }
+
+    .brand {
+      display: flex;
+      align-items: center;
+      gap: 10px;
+      text-decoration: none;
+      color: inherit;
+    }
+
+    .logo {
+      font-weight: 700;
+      letter-spacing: 0.4px;
+      font-size: 20px;
+    }
+
+    .logo span { color: var(--brand); }
+
+    .btn {
+      border: 0;
+      border-radius: 12px;
+      padding: 11px 16px;
+      background: linear-gradient(135deg, var(--brand), var(--brand-2));
+      color: white;
+      cursor: pointer;
+      text-decoration: none;
+      display: inline-block;
+      font-weight: 600;
+    }
+
+    .hero {
+      padding: 88px 0 60px;
+      display: grid;
+      grid-template-columns: 1.2fr 1fr;
+      gap: 28px;
+      align-items: center;
+    }
+
+    h1 {
+      font-size: clamp(34px, 5vw, 56px);
+      line-height: 1.08;
+      margin: 0 0 16px;
+      letter-spacing: -0.5px;
+    }
+
+    .sub {
+      color: var(--muted);
+      font-size: 17px;
+      line-height: 1.78;
+      margin-bottom: 28px;
+    }
+
+    .hero-card, .panel {
+      border: 1px solid var(--line);
+      border-radius: 20px;
+      background: var(--card);
+      padding: 18px;
+      box-shadow: 0 20px 50px rgba(0,0,0,0.24);
+    }
+
+    .hero-card h3 { margin: 0 0 10px; font-size: 16px; color: #e9e4ff; }
+    .hero-card ul { margin: 0; padding-left: 18px; color: #d7d2f0; line-height: 1.8; }
+
+    .badges {
+      display: flex;
+      gap: 10px;
+      flex-wrap: wrap;
+      margin-top: 16px;
+    }
+
+    .badge {
+      border: 1px solid var(--line);
+      background: rgba(255,255,255,0.04);
+      color: #ddd7fb;
+      border-radius: 999px;
+      padding: 8px 12px;
+      font-size: 13px;
+    }
+
+    section { padding: 20px 0 10px; }
+
+    .title {
+      font-size: 28px;
+      margin: 8px 0 6px;
+    }
+
+    .title-sub {
+      color: var(--muted);
+      margin: 0 0 18px;
+      font-size: 15px;
+      line-height: 1.7;
+    }
+
+    .grid {
+      display: grid;
+      grid-template-columns: repeat(3, 1fr);
+      gap: 14px;
+    }
+
+    .item {
+      border: 1px solid var(--line);
+      background: var(--card);
+      border-radius: 16px;
+      padding: 16px;
+    }
+
+    .item h4 { margin: 0 0 8px; font-size: 17px; }
+    .item p { margin: 0; color: var(--muted); line-height: 1.65; font-size: 14px; }
+
+    .shots {
+      display: grid;
+      grid-template-columns: repeat(3, 1fr);
+      gap: 14px;
+      margin-top: 6px;
+    }
+
+    .shot {
+      border-radius: 16px;
+      border: 1px solid var(--line);
+      overflow: hidden;
+      background: #19122f;
+    }
+
+    .shot-preview {
+      width: 100%;
+      height: 180px;
+      object-fit: cover;
+      display: block;
+      background: #1d1436;
+    }
+
+    .shot-meta {
+      padding: 12px;
+      font-size: 13px;
+      color: #d7d2ef;
+      border-top: 1px solid var(--line);
+    }
+
+    .cases {
+      display: grid;
+      grid-template-columns: repeat(3, 1fr);
+      gap: 14px;
+      margin-top: 8px;
+    }
+
+    .case {
+      border: 1px solid var(--line);
+      border-radius: 16px;
+      background: var(--card);
+      padding: 16px;
+    }
+
+    .case strong { display: block; margin-bottom: 8px; font-size: 16px; }
+    .case p { margin: 0; color: var(--muted); font-size: 14px; line-height: 1.7; }
+
+    .pricing {
+      margin-top: 20px;
+      border: 1px solid var(--line);
+      border-radius: 16px;
+      padding: 16px;
+      background: rgba(158,230,192,0.06);
+      color: #d7f6e6;
+      font-size: 14px;
+      line-height: 1.7;
+    }
+
+    .cta {
+      margin: 34px 0 56px;
+      border: 1px solid var(--line);
+      border-radius: 20px;
+      background: linear-gradient(135deg, rgba(157,132,255,0.18), rgba(111,82,221,0.12));
+      padding: 28px;
+      display: flex;
+      justify-content: space-between;
+      gap: 16px;
+      align-items: center;
+      flex-wrap: wrap;
+    }
+
+    .cta p { margin: 6px 0 0; color: #dad6f3; }
+
+    .qr-box {
+      border: 1px solid var(--line);
+      border-radius: 14px;
+      background: rgba(255,255,255,0.06);
+      padding: 10px;
+      text-align: center;
+      min-width: 150px;
+    }
+    .qr-box img { width: 120px; height: 120px; object-fit: cover; border-radius: 8px; display:block; margin: 0 auto 8px; background: #fff; }
+    .qr-box div { color: #e4defc; font-size: 12px; }
+
+    footer {
+      border-top: 1px solid var(--line);
+      color: #aaa3cd;
+      padding: 18px 0 28px;
+      font-size: 13px;
+    }
+
+    @media (max-width: 960px) {
+      .hero { grid-template-columns: 1fr; }
+      .grid, .shots, .cases { grid-template-columns: 1fr; }
+    }
+  </style>
+</head>
+<body>
+  <header>
+    <div class="wrap nav">
+      <a class="brand" href="#" style="display:flex; align-items:center; gap:10px;">
+        <img src="./images/logo.svg" alt="Lumi AI logo" style="width:34px;height:34px;border-radius:9px;border:1px solid rgba(255,255,255,0.12);background:rgba(255,255,255,0.08);padding:4px;" />
+        <div class="logo">Lumi <span>AI</span></div>
+      </a>
+      <div style="display:flex; gap:10px; align-items:center;">
+        <a class="btn" href="./download.html" style="background: rgba(255,255,255,0.08); border:1px solid rgba(255,255,255,0.16);">下载客户端</a>
+      </div>
+    </div>
+  </header>
+
+  <main class="wrap">
+    <section class="hero">
+      <div>
+        <h1>设计师不用再反复返工<br/>让服装方案一天内完成多轮评审</h1>
+        <div class="sub">
+          面向服装从业者的真实痛点：改款沟通慢、打样前判断难、方案来回返工。
+          Lumi AI 通过“快速生成 + 对比评审 + 资产沉淀”，把你从低效重复工作中解放出来。
+        </div>
+        <div class="badges">
+          <span class="badge">品牌企划提速</span>
+          <span class="badge">设计方案收敛</span>
+          <span class="badge">打样前预演</span>
+          <span class="badge">资产沉淀</span>
+        </div>
+      </div>
+      <div class="hero-card">
+        <h3>为什么团队在用 Lumi AI</h3>
+        <ul>
+          <li>把“灵感描述”转成可评审视觉稿，降低沟通损耗</li>
+          <li>同款式多方案快速比较，帮助决策更稳更快</li>
+          <li>结果进入图库统一管理，支持后续生产协同</li>
+          <li>计费透明：仅真实出图扣费，失败不扣费</li>
+        </ul>
+      </div>
+    </section>
+
+    <section>
+      <h2 class="title">客户最关心的实际效果</h2>
+      <p class="title-sub">以下为系统真实输出结果，分别对应：换面料、文本生款式图、模特试穿，可直接用于评审与选款决策。</p>
+      <div class="shots">
+        <article class="shot">
+          <img class="shot-preview" src="./images/fabric-result.png" alt="换面料结果图" />
+          <div class="shot-meta">换面料结果：用于快速判断材质上身质感与商业可行性</div>
+        </article>
+        <article class="shot">
+          <img class="shot-preview" src="./images/t2s-result.png" alt="文本生款式图结果" />
+          <div class="shot-meta">文生图结果：用于主题企划提案、方向对比与设计评审</div>
+        </article>
+        <article class="shot">
+          <img class="shot-preview" src="./images/tryon-result.png" alt="模特试穿结果图" />
+          <div class="shot-meta">试穿结果：用于直播选款、上新预热与内容物料制作</div>
+        </article>
+      </div>
+    </section>
+
+    <section>
+      <h2 class="title">核心功能</h2>
+      <p class="title-sub">覆盖从设计探索到方案复核的关键环节，适用于品牌、设计工作室与供应链协同团队。</p>
+      <div class="grid">
+        <article class="item">
+          <h4>款式替换面料</h4>
+          <p>上传款式图与面料图，快速预览不同材质在同一版型下的效果与调性。</p>
+        </article>
+        <article class="item">
+          <h4>款式替换印花</h4>
+          <p>保持版型不变，进行印花替换与方向比对，加快视觉方案筛选。</p>
+        </article>
+        <article class="item">
+          <h4>文本生款式图</h4>
+          <p>将文字需求转为图像方案，支持设计迭代与多轮方向探索。</p>
+        </article>
+        <article class="item">
+          <h4>线稿转款式图</h4>
+          <p>基于线稿生成高质感款式图，提升内部评审与提案效率。</p>
+        </article>
+        <article class="item">
+          <h4>模特试穿</h4>
+          <p>支持模特与风格模板，快速构建上身感与陈列预演效果。</p>
+        </article>
+        <article class="item">
+          <h4>生产图库管理</h4>
+          <p>结果集中沉淀，便于货号管理、供应链沟通与后续生产流程对接。</p>
+        </article>
+      </div>
+
+      <div class="pricing">
+        <strong>计费说明（对客户透明）：</strong>
+        当生成服务异常或仅返回占位图时不扣费；手动再次生成会二次扣费，并在扣费前弹窗确认。
+      </div>
+    </section>
+
+    <section>
+      <h2 class="title">服装团队的真实痛点</h2>
+      <p class="title-sub">从设计师、品牌主理人到主播团队，核心诉求都是“更快出方案、更稳卖货、更少返工”。</p>
+      <div class="cases">
+        <article class="case">
+          <strong>设计师痛点：改稿反复、评审周期长</strong>
+          <p>一个款常常改 5~10 次，方案难快速对齐。Lumi AI 支持同版型多方向快速生成与对比，让评审从“几天”压缩到“当天”。</p>
+        </article>
+        <article class="case">
+          <strong>主理人痛点：选款靠感觉、决策风险高</strong>
+          <p>上新前很难判断哪版更有成交潜力。Lumi AI 帮你在打样前完成多风格预演，提高选款确定性，减少试错成本。</p>
+        </article>
+        <article class="case">
+          <strong>主播团队痛点：开播前素材不够、节奏被打断</strong>
+          <p>直播需要大量上身图与搭配图。Lumi AI 可快速出图做预热与讲解素材，缩短准备时间，提升开播效率与转化机会。</p>
+        </article>
+      </div>
+    </section>
+
+    <section id="contact" class="cta">
+      <div>
+        <h2 style="margin:0; font-size:24px;">Lumi AI 目前处于内测优化阶段</h2>
+        <p>我们正在持续打磨产品体验。如果你有功能诉求、使用建议或行业场景需求，欢迎扫码联系，我们会优先评估并快速迭代。</p>
+      </div>
+      <div style="display:flex; gap:12px; align-items:center; flex-wrap:wrap;">
+        <div class="qr-box">
+          <img src="./wechat_qr.png" alt="Lumi AI 微信二维码" />
+          <div>微信扫码咨询（微信号：zxh_sc）</div>
+        </div>
+      </div>
+    </section>
+  </main>
+
+  <footer>
+    <div class="wrap">© 2026 Lumi AI. All rights reserved.</div>
+  </footer>
+</body>
+</html>
